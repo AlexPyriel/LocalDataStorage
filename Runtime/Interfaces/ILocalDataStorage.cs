@@ -15,8 +15,8 @@ namespace LocalDataStorage
     {
         /// <summary>
         /// Raised after a payload is successfully persisted. The argument is the concrete runtime
-        /// type of the saved payload. Fired on the thread that completed the save (for async
-        /// variants this may be a thread-pool thread).
+        /// type of the saved payload. Async variants raise it on the main thread; synchronous calls
+        /// raise it on the calling thread.
         /// </summary>
         event Action<Type> DataSaved;
 
@@ -27,12 +27,13 @@ namespace LocalDataStorage
         event Action AllDeleted;
 
         /// <summary>Persists the payload in the default slot. Passing <see langword="null"/> clears the stored value.</summary>
-        /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
+        /// <typeparam name="TData">Declared payload type. The runtime type of <paramref name="data"/> is the storage key.</typeparam>
         /// <param name="data">Payload instance to store.</param>
+        /// <exception cref="LocalDataWriteBlockedException">The stored payload is <see cref="ELocalDataStatus.Blocked"/>.</exception>
         void Save<TData>(TData data) where TData : LocalData;
 
         /// <summary>Persists the payload in the named slot. Passing <see langword="null"/> clears the stored value for that slot.</summary>
-        /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
+        /// <typeparam name="TData">Declared payload type. The runtime type of <paramref name="data"/> is the storage key.</typeparam>
         /// <param name="slot">Slot name. An empty slot is the default slot used by the single-arg overload.</param>
         /// <param name="data">Payload instance to store.</param>
         void Save<TData>(string slot, TData data) where TData : LocalData;
@@ -41,7 +42,17 @@ namespace LocalDataStorage
         /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
         /// <param name="data">Loaded payload instance when the operation succeeds; otherwise <see langword="null"/>.</param>
         /// <returns><see langword="true"/> when a valid stored payload exists; otherwise <see langword="false"/>.</returns>
+        /// <remarks>Every call returns a new instance: editing it changes nothing until it is saved.</remarks>
         bool TryLoad<TData>(out TData data) where TData : LocalData;
+
+        /// <summary>
+        /// Reports the state of a stored payload without creating an instance. Use it to check that a save exists
+        /// and to tell "no save" from a damaged or blocked one.
+        /// </summary>
+        /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
+        /// <param name="slot">Slot name. An empty slot is the default slot.</param>
+        /// <returns>The state of the payload.</returns>
+        public ELocalDataStatus GetStatus<TData>(string slot = "") where TData : LocalData;
 
         /// <summary>Loads the payload from the named slot.</summary>
         /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
@@ -66,7 +77,7 @@ namespace LocalDataStorage
         /// <summary>Removes every payload managed by the storage. Fires <see cref="AllDeleted"/>.</summary>
         void DeleteAll();
 
-        /// <summary>Async equivalent of <see cref="Save{TData}(TData)"/>. Serialization and encryption run on the thread pool.</summary>
+        /// <summary>Async equivalent of <see cref="Save{TData}(TData)"/>. The payload is captured when the call is made; calls apply in call order. The file backend writes on the thread pool, PlayerPrefs on the main thread.</summary>
         UniTask SaveAsync<TData>(TData data, CancellationToken cancellationToken = default) where TData : LocalData;
 
         /// <summary>Async equivalent of <see cref="Save{TData}(string, TData)"/>.</summary>

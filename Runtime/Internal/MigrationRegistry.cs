@@ -42,12 +42,10 @@ namespace LocalDataStorage.Internal
             while (cursor < currentVersion)
             {
                 if (!_steps.TryGetValue((target, cursor), out ILocalDataMigration step))
-                {
-                    Debug.LogWarning($"[LocalDataStorage] No migration registered for {target.Name} from v{cursor}; stopping chain.");
-                    break;
-                }
+                    throw new InvalidOperationException($"No migration is registered for {target.Name} from v{cursor}.");
 
-                working = step.Migrate(working);
+                working = step.Migrate(working)
+                    ?? throw new InvalidOperationException($"Migration {step.GetType().Name} returned null.");
                 cursor++;
             }
 

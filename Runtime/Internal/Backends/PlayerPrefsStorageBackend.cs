@@ -5,13 +5,24 @@ using UnityEngine;
 namespace LocalDataStorage.Internal
 {
     /// <summary>
-    /// <see cref="IStorageBackend"/> that stores base64-encoded blobs in <see cref="PlayerPrefs"/>.
-    /// Preserves the on-disk layout used by v1.0.0 — reading an existing v1 PlayerPrefs save under
-    /// the type's full name key still works through this backend.
+    /// <see cref="IStorageBackend"/> that stores base64-encoded blobs in <see cref="PlayerPrefs"/>. Keeps no backup,
+    /// so a damaged entry cannot be recovered: use the file backend for progress.
     /// </summary>
     internal sealed class PlayerPrefsStorageBackend : IStorageBackend
     {
         private const string KEY_REGISTRY_PREFS_KEY = "LocalDataStorage.__keys";
+        private const string ASIDE_SUFFIX = ".damaged";
+
+        private readonly string _prefix;
+        private readonly string _registryKey;
+
+        /// <summary>Creates the backend over a namespaced part of PlayerPrefs.</summary>
+        /// <param name="prefix">Prepended to every physical key, the registry included.</param>
+        public PlayerPrefsStorageBackend(string prefix = "")
+        {
+            _prefix = prefix ?? string.Empty;
+            _registryKey = _prefix + KEY_REGISTRY_PREFS_KEY;
+        }
 
         public void Write(string key, byte[] bytes)
         {
@@ -21,16 +32,16 @@ namespace LocalDataStorage.Internal
                 return;
             }
 
-            PlayerPrefs.SetString(key, Convert.ToBase64String(bytes));
+            PlayerPrefs.SetString(_prefix + key, Convert.ToBase64String(bytes));
             PlayerPrefs.Save();
             RegisterKey(key);
         }
 
         public byte[] Read(string key)
         {
-            string serialized = PlayerPrefs.GetString(key);
+            string serialized = PlayerPrefs.GetString(_prefix + key);
             if (string.IsNullOrEmpty(serialized))
-                return null;
+                return PlayerPrefs.HasKey(_prefix + key) ? Array.Empty<byte>() : null;
 
             try
             {
@@ -38,13 +49,37 @@ namespace LocalDataStorage.Internal
             }
             catch (FormatException)
             {
-                return null;
+                // Present but unusable: the storage must see damage, not absence.
+                return Array.Empty<byte>();
             }
+        }
+
+        /// <inheritdoc />
+        public byte[] ReadBackup(string key) => null;
+
+        /// <inheritdoc />
+        public void RestoreBackup(string key)
+        {
+            // PlayerPrefs keeps no backup.
+        }
+
+        /// <inheritdoc />
+        public void SetAside(string key)
+        {
+            string physicalKey = _prefix + key;
+            if (!PlayerPrefs.HasKey(physicalKey))
+                return;
+
+            PlayerPrefs.SetString(physicalKey + ASIDE_SUFFIX, PlayerPrefs.GetString(physicalKey));
+            PlayerPrefs.DeleteKey(physicalKey);
+            PlayerPrefs.Save();
+            RegisterKey(key);
         }
 
         public void Delete(string key)
         {
-            PlayerPrefs.DeleteKey(key);
+            PlayerPrefs.DeleteKey(_prefix + key + ASIDE_SUFFIX);
+            PlayerPrefs.DeleteKey(_prefix + key);
             PlayerPrefs.Save();
             UnregisterKey(key);
         }
@@ -57,29 +92,32 @@ namespace LocalDataStorage.Internal
         public void DeleteAll()
         {
             foreach (string key in GetRegisteredKeys())
-                PlayerPrefs.DeleteKey(key);
+            {
+                PlayerPrefs.DeleteKey(_prefix + key + ASIDE_SUFFIX);
+                PlayerPrefs.DeleteKey(_prefix + key);
+            }
 
-            PlayerPrefs.DeleteKey(KEY_REGISTRY_PREFS_KEY);
+            PlayerPrefs.DeleteKey(_registryKey);
             PlayerPrefs.Save();
         }
 
-        private static void RegisterKey(string key)
+        private void RegisterKey(string key)
         {
             HashSet<string> keys = GetRegisteredKeys();
             if (keys.Add(key))
                 SaveRegisteredKeys(keys);
         }
 
-        private static void UnregisterKey(string key)
+        private void UnregisterKey(string key)
         {
             HashSet<string> keys = GetRegisteredKeys();
             if (keys.Remove(key))
                 SaveRegisteredKeys(keys);
         }
 
-        private static HashSet<string> GetRegisteredKeys()
+        private HashSet<string> GetRegisteredKeys()
         {
-            string serialized = PlayerPrefs.GetString(KEY_REGISTRY_PREFS_KEY);
+            string serialized = PlayerPrefs.GetString(_registryKey);
             if (string.IsNullOrEmpty(serialized))
                 return new HashSet<string>();
 
@@ -90,11 +128,11 @@ namespace LocalDataStorage.Internal
             return new HashSet<string>(registry.Keys);
         }
 
-        private static void SaveRegisteredKeys(HashSet<string> keys)
+        private void SaveRegisteredKeys(HashSet<string> keys)
         {
             if (keys.Count == 0)
             {
-                PlayerPrefs.DeleteKey(KEY_REGISTRY_PREFS_KEY);
+                PlayerPrefs.DeleteKey(_registryKey);
                 PlayerPrefs.Save();
                 return;
             }
@@ -102,7 +140,7 @@ namespace LocalDataStorage.Internal
             string[] sorted = new string[keys.Count];
             keys.CopyTo(sorted);
             Array.Sort(sorted, StringComparer.Ordinal);
-            PlayerPrefs.SetString(KEY_REGISTRY_PREFS_KEY, JsonUtility.ToJson(new KeyRegistryData { Keys = sorted }));
+            PlayerPrefs.SetString(_registryKey, JsonUtility.ToJson(new KeyRegistryData { Keys = sorted }));
             PlayerPrefs.Save();
         }
 

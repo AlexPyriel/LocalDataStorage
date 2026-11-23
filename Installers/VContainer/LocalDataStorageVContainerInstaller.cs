@@ -5,7 +5,7 @@ namespace LocalDataStorage.Installers.VContainer
 {
     /// <summary>
     /// Registers LocalDataStorage package services in a VContainer container. Fluent configuration:
-    /// <c>new LocalDataStorageVContainerInstaller().WithFileBackend().WithEncryption("my-game").Install(builder)</c>.
+    /// <c>new LocalDataStorageVContainerInstaller().WithFileBackend().Install(builder)</c>.
     /// </summary>
     public sealed class LocalDataStorageVContainerInstaller : IInstaller
     {
@@ -26,15 +26,15 @@ namespace LocalDataStorage.Installers.VContainer
             return this;
         }
 
-        /// <summary>Enables AES encryption using the supplied pass phrase.</summary>
-        /// <param name="passPhrase">Pass phrase; omit to keep the current one (default is the legacy "LocalDataStorage" literal).</param>
+        /// <summary>Enables AES encryption. Changing the pass phrase in a released game makes existing saves unusable.</summary>
+        /// <param name="passPhrase">Pass phrase; omit to keep the current one (default is <see cref="LocalDataStorageConfig.DEFAULT_PASS_PHRASE"/>).</param>
         public LocalDataStorageVContainerInstaller WithEncryption(string passPhrase = null)
         {
             _config = _config.WithEncryption(passPhrase);
             return this;
         }
 
-        /// <summary>Disables AES encryption. Debug / test workflows only.</summary>
+        /// <summary>Stores new payloads unencrypted. Existing encrypted saves stay readable.</summary>
         public LocalDataStorageVContainerInstaller WithoutEncryption()
         {
             _config = _config.WithoutEncryption();

@@ -7,18 +7,15 @@ namespace LocalDataStorage
     public enum BackendType
     {
         /// <summary>
-        /// Encrypted blobs stored as <see cref="UnityEngine.PlayerPrefs"/> strings. Default in v1.x; small,
-        /// synchronous, visible to Unity's PlayerPrefs tooling. Not suitable for payloads larger than
-        /// a few hundred kilobytes or for cross-device cloud sync.
+        /// Blobs stored as <see cref="UnityEngine.PlayerPrefs"/> strings. Small and synchronous, but without a backup
+        /// copy: a damaged entry is lost. Not suitable for payloads larger than a few hundred kilobytes.
         /// </summary>
         PlayerPrefs = 0,
 
         /// <summary>
-        /// Encrypted blobs stored as individual files under
-        /// <c>Application.persistentDataPath/&lt;subPath&gt;/</c>. One file per
-        /// <c>(type, slot)</c> pair. Atomic write via <c>tmp -> move</c> + rolling <c>.bak</c> for crash
-        /// recovery. Preferred for larger payloads, cross-device cloud sync (Steam Cloud, iCloud,
-        /// Google Play) and crash-safe autosaves.
+        /// Blobs stored as individual files under <c>Application.persistentDataPath/&lt;subPath&gt;/</c>, one per
+        /// <c>(type, slot)</c> pair, with a flushed atomic write and a <c>.bak</c> copy. Preferred for progress and
+        /// larger payloads. Cloud saves (Steam Cloud, iCloud, Google Play) are not automatic: the game integrates them.
         /// </summary>
         File = 1,
     }

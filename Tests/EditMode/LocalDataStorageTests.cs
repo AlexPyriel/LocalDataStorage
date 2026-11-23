@@ -1,7 +1,5 @@
 using System;
-using System.IO;
 using NUnit.Framework;
-using UnityEngine;
 
 namespace LocalDataStorage.Tests.EditMode
 {
@@ -24,7 +22,7 @@ namespace LocalDataStorage.Tests.EditMode
     public sealed class LocalDataStorageTests
     {
         private readonly BackendType _backend;
-        private string _tempDir;
+        private TestStorageSandbox _sandbox;
         private ILocalDataStorage _storage;
 
         public LocalDataStorageTests(BackendType backend) => _backend = backend;
@@ -32,22 +30,14 @@ namespace LocalDataStorage.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            PlayerPrefs.DeleteAll();
-            _tempDir = Path.Combine(Path.GetTempPath(), "gdf-lds-" + Guid.NewGuid().ToString("N"));
-
-            LocalDataStorageConfig config = _backend == BackendType.File
-                ? LocalDataStorageConfig.Default().WithFileBackend().WithFileAbsoluteRoot(_tempDir)
-                : LocalDataStorageConfig.Default().WithPlayerPrefsBackend();
-
-            _storage = new Internal.LocalDataStorage(config);
+            _sandbox = new TestStorageSandbox();
+            _storage = _sandbox.Create(_backend);
         }
 
         [TearDown]
         public void TearDown()
         {
-            PlayerPrefs.DeleteAll();
-            if (Directory.Exists(_tempDir))
-                Directory.Delete(_tempDir, recursive: true);
+            _sandbox.Dispose();
         }
 
         [Test]

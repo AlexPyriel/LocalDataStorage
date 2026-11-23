@@ -10,7 +10,7 @@ namespace LocalDataStorage.Tests.EditMode
     /// <list type="bullet">
     ///   <item>Write produces or replaces <c>&lt;key&gt;.sav</c> atomically.</item>
     ///   <item>The previous <c>.sav</c> content survives in <c>&lt;key&gt;.sav.bak</c>.</item>
-    ///   <item>If <c>.sav</c> is missing or corrupt and <c>.sav.bak</c> exists, Read returns the backup.</item>
+    ///   <item><c>RestoreBackup</c> brings <c>.sav.bak</c> back and keeps it. Deciding when is up to the storage.</item>
     /// </list>
     /// Simulated crashes delete intermediate files to prove recovery.
     /// </summary>
@@ -47,7 +47,7 @@ namespace LocalDataStorage.Tests.EditMode
         }
 
         [Test]
-        public void Read_MissingPrimary_FallsBackToBackup()
+        public void RestoreBackup_MissingPrimary_BringsBackupBack()
         {
             _backend.Write("key", new byte[] { 1 });
             _backend.Write("key", new byte[] { 2 });
@@ -55,10 +55,11 @@ namespace LocalDataStorage.Tests.EditMode
             // Simulate crash: delete the primary file.
             File.Delete(_backend.PathFor("key"));
 
-            byte[] loaded = _backend.Read("key");
+            Assert.IsNull(_backend.Read("key"));
+            _backend.RestoreBackup("key");
 
-            CollectionAssert.AreEqual(new byte[] { 1 }, loaded);
-            Assert.IsTrue(File.Exists(_backend.PathFor("key")), "Read must restore the primary file from the backup.");
+            CollectionAssert.AreEqual(new byte[] { 1 }, _backend.Read("key"));
+            CollectionAssert.AreEqual(new byte[] { 1 }, _backend.ReadBackup("key"), "Restoring must keep the backup.");
         }
 
         [Test]

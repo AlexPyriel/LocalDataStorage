@@ -7,17 +7,17 @@ namespace LocalDataStorage.Internal
 {
     /// <summary>
     /// File-based storage backend. One file per key under
-    /// <c>Application.persistentDataPath/&lt;subPath&gt;/&lt;key&gt;.sav</c>. Writes are atomic:
-    /// payload goes into <c>.sav.tmp</c>, the current <c>.sav</c> is renamed to <c>.sav.bak</c>,
-    /// then <c>.sav.tmp</c> is renamed to <c>.sav</c>. A crash between any two steps leaves either
-    /// the previous <c>.sav</c> intact or the <c>.sav.bak</c> available as a fallback. On WebGL
-    /// the IndexedDB-backed virtual filesystem is explicitly flushed after every write.
+    /// <c>Application.persistentDataPath/&lt;subPath&gt;/&lt;key&gt;.sav</c>. A write goes to <c>.sav.tmp</c> and is flushed
+    /// to disk, the current <c>.sav</c> becomes <c>.sav.bak</c>, then <c>.sav.tmp</c> becomes <c>.sav</c>: a crash
+    /// between any two steps leaves a readable copy. A damaged entry is moved to <c>.sav.damaged</c>. On WebGL the
+    /// IndexedDB-backed file system is flushed after every change.
     /// </summary>
     internal sealed class FileStorageBackend : IStorageBackend
     {
         private const string SAVE_EXTENSION = ".sav";
         private const string TEMP_EXTENSION = ".sav.tmp";
         private const string BACKUP_EXTENSION = ".sav.bak";
+        private const string ASIDE_EXTENSION = ".sav.damaged";
 
         private readonly string _rootDirectory;
 
@@ -45,10 +45,10 @@ namespace LocalDataStorage.Internal
             }
 
             string finalPath = PathFor(key);
-            string tempPath = Path.Combine(_rootDirectory, key + TEMP_EXTENSION);
+            string tempPath = TempPathFor(key);
             string backupPath = BackupPathFor(key);
 
-            File.WriteAllBytes(tempPath, bytes);
+            WriteThrough(tempPath, bytes);
 
             // Promote current to backup before overwriting.
             if (File.Exists(finalPath))
@@ -65,69 +65,79 @@ namespace LocalDataStorage.Internal
             FlushWebGL();
         }
 
-        public byte[] Read(string key)
+        /// <inheritdoc />
+        public byte[] Read(string key) => ReadIfExists(PathFor(key));
+
+        /// <inheritdoc />
+        public byte[] ReadBackup(string key) => ReadIfExists(BackupPathFor(key));
+
+        /// <inheritdoc />
+        public void RestoreBackup(string key)
         {
+            byte[] backup = ReadBackup(key);
+            if (backup == null)
+                return;
+
             string finalPath = PathFor(key);
-            string backupPath = BackupPathFor(key);
+            string tempPath = TempPathFor(key);
 
+            WriteThrough(tempPath, backup);
             if (File.Exists(finalPath))
-            {
-                try
-                {
-                    return File.ReadAllBytes(finalPath);
-                }
-                catch (Exception exception)
-                {
-                    Debug.LogWarning($"[LocalDataStorage] Failed to read '{finalPath}', falling back to .bak: {exception.Message}");
-                }
-            }
+                File.Delete(finalPath);
 
-            if (File.Exists(backupPath))
-            {
-                try
-                {
-                    byte[] payload = File.ReadAllBytes(backupPath);
-                    // Restore primary from backup so subsequent reads succeed without triggering the fallback again.
-                    if (!File.Exists(finalPath))
-                    {
-                        File.Copy(backupPath, finalPath);
-                    }
-                    return payload;
-                }
-                catch (Exception exception)
-                {
-                    Debug.LogError($"[LocalDataStorage] Backup read failed for '{backupPath}': {exception.Message}");
-                }
-            }
-
-            return null;
+            File.Move(tempPath, finalPath);
+            FlushWebGL();
         }
 
+        /// <inheritdoc />
+        public void SetAside(string key)
+        {
+            string source = PathFor(key);
+            if (!File.Exists(source))
+                source = BackupPathFor(key);
+            if (!File.Exists(source))
+                return;
+
+            string asidePath = AsidePathFor(key);
+            if (File.Exists(asidePath))
+                File.Delete(asidePath);
+
+            File.Move(source, asidePath);
+            FlushWebGL();
+        }
+
+        /// <inheritdoc />
         public void Delete(string key)
         {
-            string finalPath = PathFor(key);
-            string tempPath = Path.Combine(_rootDirectory, key + TEMP_EXTENSION);
-            string backupPath = BackupPathFor(key);
-
-            if (File.Exists(finalPath)) File.Delete(finalPath);
-            if (File.Exists(tempPath)) File.Delete(tempPath);
-            if (File.Exists(backupPath)) File.Delete(backupPath);
+            // The primary goes last: a delete stopped halfway must not roll the player back to the backup.
+            DeleteIfExists(TempPathFor(key));
+            DeleteIfExists(AsidePathFor(key));
+            DeleteIfExists(BackupPathFor(key));
+            DeleteIfExists(PathFor(key));
 
             FlushWebGL();
         }
 
+        /// <inheritdoc />
         public IEnumerable<string> EnumerateKeys()
         {
+            HashSet<string> keys = new(StringComparer.Ordinal);
             if (!Directory.Exists(_rootDirectory))
-                yield break;
+                return keys;
 
-            foreach (string path in Directory.EnumerateFiles(_rootDirectory, "*" + SAVE_EXTENSION, SearchOption.TopDirectoryOnly))
+            foreach (string path in Directory.EnumerateFiles(_rootDirectory, "*", SearchOption.TopDirectoryOnly))
             {
                 string name = Path.GetFileName(path);
-                yield return name.Substring(0, name.Length - SAVE_EXTENSION.Length);
+                if (name.EndsWith(SAVE_EXTENSION, StringComparison.Ordinal))
+                    keys.Add(name.Substring(0, name.Length - SAVE_EXTENSION.Length));
+                else if (name.EndsWith(BACKUP_EXTENSION, StringComparison.Ordinal))
+                    keys.Add(name.Substring(0, name.Length - BACKUP_EXTENSION.Length));
             }
+
+            return keys;
         }
 
+        /// <inheritdoc />
         public void DeleteAll()
         {
             if (!Directory.Exists(_rootDirectory))
@@ -142,12 +152,32 @@ namespace LocalDataStorage.Internal
             FlushWebGL();
         }
 
+        private string TempPathFor(string key) => Path.Combine(_rootDirectory, key + TEMP_EXTENSION);
+
+        private string AsidePathFor(string key) => Path.Combine(_rootDirectory, key + ASIDE_EXTENSION);
+
+        private static byte[] ReadIfExists(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
+
+        private static void DeleteIfExists(string path)
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+
+        private static void WriteThrough(string path, byte[] bytes)
+        {
+            using FileStream stream = new(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            stream.Write(bytes, 0, bytes.Length);
+
+            // Without this a power loss can leave a renamed file with no content.
+            stream.Flush(flushToDisk: true);
+        }
+
         private static void FlushWebGL()
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             // Flush IDBFS so file writes survive tab close. Unity's SyncFs calls Emscripten FS.syncfs(false, cb).
-            try { WebGLHelper.FlushIdbfs(); }
-            catch { /* older Unity: autoflush is handled by Unity on quit; best-effort here. */ }
+            WebGLHelper.FlushIdbfs();
 #endif
         }
     }

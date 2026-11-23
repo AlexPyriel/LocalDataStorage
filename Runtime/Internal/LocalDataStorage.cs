@@ -3,80 +3,119 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
+using UnityEngine.Scripting;
 
 namespace LocalDataStorage.Internal
 {
     /// <summary>
-    /// Orchestrates typed save/load through pluggable <see cref="IStorageBackend"/> implementations,
-    /// optional AES encryption, slot-aware keying, schema migrations and change events.
+    /// Default <see cref="ILocalDataStorage"/>. Every operation runs under one lock and in call order: async file
+    /// work is chained on the thread pool and a synchronous call first waits for that chain, so a later call can
+    /// never lose to an earlier one. Every write first validates what it is about to replace.
     /// </summary>
     public sealed class LocalDataStorage : ILocalDataStorage
     {
-        private const string KEY_SLOT_SEPARATOR = ":";
-
         private readonly LocalDataStorageConfig _config;
         private readonly IStorageBackend _playerPrefsBackend;
         private readonly IStorageBackend _fileBackend;
         private readonly EncryptionService _encryption;
         private readonly MigrationRegistry _migrations;
-        private readonly Dictionary<string, LocalData> _cache = new();
+        private readonly Dictionary<string, string> _cache = new();
+        private readonly object _gate = new();
+        private readonly object _queueLock = new();
+
+        private Task _pending = Task.CompletedTask;
 
         /// <inheritdoc />
         public event Action<Type> DataSaved;
+
         /// <inheritdoc />
         public event Action<Type> DataDeleted;
+
         /// <inheritdoc />
         public event Action AllDeleted;
 
-        /// <summary>Creates the storage with <see cref="LocalDataStorageConfig.Default"/> (PlayerPrefs, encrypted).</summary>
+        /// <summary>Creates the storage with <see cref="LocalDataStorageConfig.Default"/>.</summary>
+        [Preserve]
         public LocalDataStorage() : this(LocalDataStorageConfig.Default()) { }
 
-        /// <summary>
-        /// Creates the storage for the given configuration. DI containers without a package installer
-        /// (Zenject, Reflex) bind <see cref="ILocalDataStorage"/> to this constructor directly.
-        /// </summary>
-        /// <param name="config">Backend, encryption and file-root settings.</param>
+        /// <summary>Creates the storage.</summary>
+        /// <param name="config">Backend and encryption settings.</param>
+        [Preserve]
         public LocalDataStorage(LocalDataStorageConfig config)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
-            _playerPrefsBackend = new PlayerPrefsStorageBackend();
+            _playerPrefsBackend = new PlayerPrefsStorageBackend(config.PlayerPrefsPrefix);
             _fileBackend = new FileStorageBackend(ResolveFileRoot(config));
-            _encryption = config.EncryptionEnabled ? new EncryptionService(config.PassPhrase) : null;
+            _encryption = new EncryptionService(config.PassPhrase);
             _migrations = new MigrationRegistry();
         }
 
         /// <inheritdoc />
-        public void Save<TData>(TData data) where TData : LocalData => Save("", data);
+        public void Save<TData>(TData data) where TData : LocalData => Save(string.Empty, data);
 
         /// <inheritdoc />
         public void Save<TData>(string slot, TData data) where TData : LocalData
         {
-            SaveInternal(typeof(TData), slot ?? string.Empty, data);
+            if (data == null)
+            {
+                Delete<TData>(slot);
+                return;
+            }
+
+            Type type = data.GetType();
+            StorageKey key = StorageKey.For(type, slot);
+            string json = JsonUtility.ToJson(data);
+
+            WaitForPending();
+            WritePayload(type, key, json);
+            DataSaved?.Invoke(type);
         }
 
         /// <inheritdoc />
-        public bool TryLoad<TData>(out TData data) where TData : LocalData => TryLoad("", out data);
+        public bool TryLoad<TData>(out TData data) where TData : LocalData => TryLoad(string.Empty, out data);
 
         /// <inheritdoc />
         public bool TryLoad<TData>(string slot, out TData data) where TData : LocalData
         {
-            data = (TData)LoadInternal(typeof(TData), slot ?? string.Empty);
+            Type type = typeof(TData);
+            StorageKey key = StorageKey.For(type, slot);
+
+            WaitForPending();
+            data = Deserialize<TData>(key, ReadPayload(type, key));
             return data != null;
         }
 
         /// <inheritdoc />
-        public void Delete<TData>() where TData : LocalData => Delete<TData>("");
+        public ELocalDataStatus GetStatus<TData>(string slot = "") where TData : LocalData
+        {
+            Type type = typeof(TData);
+            StorageKey key = StorageKey.For(type, slot);
+
+            WaitForPending();
+            lock (_gate)
+            {
+                return _cache.ContainsKey(key.Name)
+                    ? ELocalDataStatus.Available
+                    : Inspect(type, key, PickBackend(type)).Status;
+            }
+        }
+
+        /// <inheritdoc />
+        public void Delete<TData>() where TData : LocalData => Delete<TData>(string.Empty);
 
         /// <inheritdoc />
         public void Delete<TData>(string slot) where TData : LocalData
         {
             Type type = typeof(TData);
-            string key = BuildKey(type, slot ?? string.Empty);
-            PickBackend(type).Delete(key);
-            _cache.Remove(key);
+            StorageKey key = StorageKey.For(type, slot);
+
+            WaitForPending();
+            DeletePayload(type, key);
             DataDeleted?.Invoke(type);
         }
 
@@ -84,167 +123,347 @@ namespace LocalDataStorage.Internal
         public IEnumerable<string> ListSlots<TData>() where TData : LocalData
         {
             Type type = typeof(TData);
-            string prefix = type.FullName;
-            IStorageBackend backend = PickBackend(type);
+            string typeName = type.ToString();
+            string prefix = StorageKey.PrefixOf(type);
+            List<string> slots = new();
 
-            foreach (string key in backend.EnumerateKeys())
+            WaitForPending();
+            lock (_gate)
             {
-                if (!key.StartsWith(prefix, StringComparison.Ordinal))
-                    continue;
-
-                if (key.Length == prefix.Length)
+                IStorageBackend backend = PickBackend(type);
+                foreach (string name in backend.EnumerateKeys())
                 {
-                    yield return string.Empty;
-                    continue;
+                    if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                        continue;
+
+                    try
+                    {
+                        if (!PayloadEnvelope.TryOpen(backend.Read(name), out PayloadEnvelope envelope)
+                            && !PayloadEnvelope.TryOpen(backend.ReadBackup(name), out envelope))
+                        {
+                            continue;
+                        }
+
+                        if (!envelope.IsNewerFormat && envelope.TypeName == typeName)
+                            slots.Add(envelope.Slot);
+                    }
+                    catch (Exception exception)
+                    {
+                        Debug.LogWarning($"[LocalDataStorage] Skipped '{name}' while listing slots: {exception.Message}");
+                    }
                 }
-
-                if (key[prefix.Length] != KEY_SLOT_SEPARATOR[0])
-                    continue;
-
-                yield return key.Substring(prefix.Length + 1);
             }
+
+            return slots;
         }
 
         /// <inheritdoc />
         public void DeleteAll()
         {
-            _playerPrefsBackend.DeleteAll();
-            _fileBackend.DeleteAll();
-            _cache.Clear();
+            WaitForPending();
+            lock (_gate)
+            {
+                _playerPrefsBackend.DeleteAll();
+                _fileBackend.DeleteAll();
+                _cache.Clear();
+            }
+
             AllDeleted?.Invoke();
         }
 
         /// <inheritdoc />
         public UniTask SaveAsync<TData>(TData data, CancellationToken cancellationToken = default) where TData : LocalData =>
-            SaveAsync("", data, cancellationToken);
+            SaveAsync(string.Empty, data, cancellationToken);
 
         /// <inheritdoc />
         public async UniTask SaveAsync<TData>(string slot, TData data, CancellationToken cancellationToken = default) where TData : LocalData
         {
-            await UniTask.RunOnThreadPool(() => SaveInternal(typeof(TData), slot ?? string.Empty, data), configureAwait: true, cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (data == null)
+            {
+                await DeleteAsync<TData>(slot, cancellationToken);
+                return;
+            }
+
+            Type type = data.GetType();
+            StorageKey key = StorageKey.For(type, slot);
+
+            // Taken before any await: the caller may edit the instance as soon as this method returns.
+            string json = JsonUtility.ToJson(data);
+
+            await RunOrderedAsync(type, () =>
+            {
+                WritePayload(type, key, json);
+                return true;
+            }, cancellationToken);
+
+            DataSaved?.Invoke(type);
         }
 
         /// <inheritdoc />
         public UniTask<(bool Found, TData Data)> TryLoadAsync<TData>(CancellationToken cancellationToken = default) where TData : LocalData =>
-            TryLoadAsync<TData>("", cancellationToken);
+            TryLoadAsync<TData>(string.Empty, cancellationToken);
 
         /// <inheritdoc />
         public async UniTask<(bool Found, TData Data)> TryLoadAsync<TData>(string slot, CancellationToken cancellationToken = default) where TData : LocalData
         {
-            TData loaded = await UniTask.RunOnThreadPool(
-                () => (TData)LoadInternal(typeof(TData), slot ?? string.Empty),
-                configureAwait: true,
-                cancellationToken: cancellationToken);
+            Type type = typeof(TData);
+            StorageKey key = StorageKey.For(type, slot);
+
+            string json = await RunOrderedAsync(type, () => ReadPayload(type, key), cancellationToken);
+            TData loaded = Deserialize<TData>(key, json);
             return (loaded != null, loaded);
         }
 
         /// <inheritdoc />
         public async UniTask DeleteAsync<TData>(string slot = "", CancellationToken cancellationToken = default) where TData : LocalData
         {
-            await UniTask.RunOnThreadPool(() => Delete<TData>(slot), configureAwait: true, cancellationToken: cancellationToken);
+            Type type = typeof(TData);
+            StorageKey key = StorageKey.For(type, slot);
+
+            await RunOrderedAsync(type, () =>
+            {
+                DeletePayload(type, key);
+                return true;
+            }, cancellationToken);
+
+            DataDeleted?.Invoke(type);
         }
 
         /// <inheritdoc />
         public async UniTask DeleteAllAsync(CancellationToken cancellationToken = default)
         {
-            await UniTask.RunOnThreadPool(DeleteAll, configureAwait: true, cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Clears PlayerPrefs, so the whole operation stays on the main thread.
+            await UniTask.SwitchToMainThread();
+            DeleteAll();
         }
 
-        // ---------- internals ----------
+        // ---------- ordering ----------
 
-        private void SaveInternal(Type type, string slot, LocalData data)
+        private async UniTask<TResult> RunOrderedAsync<TResult>(Type type, Func<TResult> operation, CancellationToken cancellationToken)
         {
-            string key = BuildKey(type, slot);
-            IStorageBackend backend = PickBackend(type);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            if (data == null)
+            if (!CanRunOnWorkerThread(type))
             {
-                backend.Delete(key);
-                _cache.Remove(key);
-                DataDeleted?.Invoke(type);
-                return;
+                await UniTask.SwitchToMainThread();
+                WaitForPending();
+                return operation();
             }
 
-            byte[] bytes = SerializePayload(type, data);
-            backend.Write(key, bytes);
-            _cache[key] = data;
-            DataSaved?.Invoke(type);
-        }
-
-        private LocalData LoadInternal(Type type, string slot)
-        {
-            string key = BuildKey(type, slot);
-            if (_cache.TryGetValue(key, out LocalData cached))
-                return cached;
-
-            IStorageBackend backend = PickBackend(type);
-            byte[] raw = backend.Read(key);
-            if (raw == null || raw.Length == 0)
+            Task<TResult> task;
+            lock (_queueLock)
             {
-                _cache[key] = null;
-                return null;
+                task = _pending.ContinueWith(
+                    _ =>
+                    {
+                        // Checked only before the work: a write that happened is never reported as cancelled.
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return operation();
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+                _pending = task;
             }
 
             try
             {
-                LocalData loaded = DeserializePayload(type, raw);
-                _cache[key] = loaded;
-                return loaded;
+                return await task;
             }
-            catch (Exception ex)
+            finally
             {
-                Debug.LogError($"[LocalDataStorage] Failed to load '{key}': {ex}");
-                _cache[key] = null;
-                return null;
+                await UniTask.SwitchToMainThread();
             }
         }
 
-        private byte[] SerializePayload(Type type, LocalData data)
+        private bool CanRunOnWorkerThread(Type type)
         {
-            int version = MigrationRegistry.GetCurrentVersion(type);
-            string json = JsonUtility.ToJson(data);
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
-
-            // Payload layout (plaintext): [4-byte LE int version][json bytes]
-            byte[] withPrefix = new byte[4 + jsonBytes.Length];
-            WriteInt32LE(withPrefix, 0, version);
-            Buffer.BlockCopy(jsonBytes, 0, withPrefix, 4, jsonBytes.Length);
-
-            return _encryption != null ? _encryption.Encrypt(withPrefix) : withPrefix;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return false; // WebGL has no worker threads.
+#else
+            // PlayerPrefs is main-thread only.
+            return PickBackend(type) == _fileBackend;
+#endif
         }
 
-        private LocalData DeserializePayload(Type type, byte[] raw)
+        private void WaitForPending()
         {
-            byte[] plain = _encryption != null ? _encryption.Decrypt(raw) : raw;
+            Task pending;
+            lock (_queueLock)
+                pending = _pending;
 
-            int version;
-            string json;
+            // WaitAny does not rethrow: a failure belongs to the caller that awaited that operation.
+            if (!pending.IsCompleted)
+                Task.WaitAny(pending);
+        }
 
-            if (LooksLikeLegacyJson(plain))
+        // ---------- payload work ----------
+
+        private void WritePayload(Type type, StorageKey key, string json)
+        {
+            lock (_gate)
             {
-                // v1 payload without version prefix. Treat as schema version 1.
-                version = 1;
-                json = Encoding.UTF8.GetString(plain);
+                IStorageBackend backend = PickBackend(type);
+                StoredPayload stored = Inspect(type, key, backend);
+
+                if (stored.Status == ELocalDataStatus.Blocked)
+                    throw new LocalDataWriteBlockedException(type, key.Slot, stored.Problem);
+
+                byte[] record = Seal(type, key, json);
+
+                if (stored.PrimaryDamaged)
+                    backend.SetAside(key.Name);
+
+                backend.Write(key.Name, record);
+                _cache[key.Name] = json;
             }
-            else
+        }
+
+        private string ReadPayload(Type type, StorageKey key)
+        {
+            lock (_gate)
             {
-                version = ReadInt32LE(plain, 0);
-                json = Encoding.UTF8.GetString(plain, 4, plain.Length - 4);
+                if (_cache.TryGetValue(key.Name, out string cached))
+                    return cached;
+
+                IStorageBackend backend = PickBackend(type);
+                StoredPayload stored = Inspect(type, key, backend);
+
+                if (stored.Status != ELocalDataStatus.Available)
+                {
+                    if (stored.Status != ELocalDataStatus.Missing)
+                        Debug.LogError($"[LocalDataStorage] Cannot load {type.Name} (slot '{key.Slot}'): {stored.Problem}");
+
+                    return null;
+                }
+
+                if (stored.FromBackup)
+                    RecoverFromBackup(key, backend, stored.PrimaryDamaged);
+
+                _cache[key.Name] = stored.Json;
+                return stored.Json;
             }
+        }
+
+        private void DeletePayload(Type type, StorageKey key)
+        {
+            lock (_gate)
+            {
+                PickBackend(type).Delete(key.Name);
+                _cache.Remove(key.Name);
+            }
+        }
+
+        private static void RecoverFromBackup(StorageKey key, IStorageBackend backend, bool primaryDamaged)
+        {
+            Debug.LogWarning($"[LocalDataStorage] '{key.Name}' was damaged or missing; loaded its backup.");
+
+            try
+            {
+                if (primaryDamaged)
+                    backend.SetAside(key.Name);
+
+                backend.RestoreBackup(key.Name);
+            }
+            catch (Exception exception)
+            {
+                // The backup is already in hand; restoring the file is only housekeeping.
+                Debug.LogWarning($"[LocalDataStorage] Could not restore '{key.Name}' from its backup: {exception.Message}");
+            }
+        }
+
+        private StoredPayload Inspect(Type type, StorageKey key, IStorageBackend backend)
+        {
+            try
+            {
+                byte[] primary = backend.Read(key.Name);
+                if (TryOpenOwn(key, primary, out PayloadEnvelope envelope))
+                    return Decode(type, envelope, primaryDamaged: false, fromBackup: false);
+
+                byte[] backup = backend.ReadBackup(key.Name);
+                if (TryOpenOwn(key, backup, out envelope))
+                    return Decode(type, envelope, primaryDamaged: primary != null, fromBackup: true);
+
+                return primary == null && backup == null ? StoredPayload.Missing() : StoredPayload.Damaged();
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                return StoredPayload.Blocked($"the stored copy cannot be read right now ({exception.Message}).");
+            }
+        }
+
+        private static bool TryOpenOwn(StorageKey key, byte[] record, out PayloadEnvelope envelope)
+        {
+            if (!PayloadEnvelope.TryOpen(record, out envelope))
+                return false;
+
+            return envelope.IsNewerFormat || (envelope.TypeName == key.TypeName && envelope.Slot == key.Slot);
+        }
+
+        private StoredPayload Decode(Type type, PayloadEnvelope envelope, bool primaryDamaged, bool fromBackup)
+        {
+            if (envelope.IsNewerFormat)
+                return StoredPayload.Blocked($"it uses storage format {envelope.Format}, written by a newer package.");
 
             int currentVersion = MigrationRegistry.GetCurrentVersion(type);
-            if (version < currentVersion)
-            {
-                JObject payload = JObject.Parse(json);
-                payload = _migrations.Migrate(type, version, payload);
-                json = payload.ToString();
-            }
-            else if (version > currentVersion)
-            {
-                Debug.LogWarning($"[LocalDataStorage] Save for {type.Name} is at v{version} but the current schema is v{currentVersion}. Loading as-is; forward migrations are not supported.");
-            }
+            if (envelope.SchemaVersion > currentVersion)
+                return StoredPayload.Blocked($"it has schema v{envelope.SchemaVersion}, this build knows v{currentVersion}.");
 
-            return (LocalData)JsonUtility.FromJson(json, type);
+            try
+            {
+                byte[] body = envelope.Encrypted ? _encryption.Decrypt(envelope.Body, envelope.Iv) : envelope.Body;
+                if (body.Length < 2 || body[0] != (byte)'{' || body[body.Length - 1] != (byte)'}')
+                    return StoredPayload.Blocked("the body cannot be decoded with the configured pass phrase.");
+
+                string json = Encoding.UTF8.GetString(body);
+                if (envelope.SchemaVersion < currentVersion)
+                    json = _migrations.Migrate(type, envelope.SchemaVersion, ParseKeepingStrings(json)).ToString(Formatting.None);
+
+                return StoredPayload.Available(json, primaryDamaged, fromBackup);
+            }
+            catch (Exception exception)
+            {
+                // The signature is valid, so the bytes are intact: losing them is never the right answer.
+                return StoredPayload.Blocked($"it cannot be decoded or migrated ({exception.Message})");
+            }
+        }
+
+        private static JObject ParseKeepingStrings(string json)
+        {
+            using StringReader text = new(json);
+            using JsonTextReader reader = new(text) { DateParseHandling = DateParseHandling.None };
+            return JObject.Load(reader);
+        }
+
+        private byte[] Seal(Type type, StorageKey key, string json)
+        {
+            byte[] body = Encoding.UTF8.GetBytes(json);
+            byte[] iv = null;
+
+            if (_config.EncryptionEnabled)
+                body = _encryption.Encrypt(body, out iv);
+
+            return PayloadEnvelope.Seal(key, MigrationRegistry.GetCurrentVersion(type), _config.EncryptionEnabled, iv, body);
+        }
+
+        private static TData Deserialize<TData>(StorageKey key, string json) where TData : LocalData
+        {
+            if (json == null)
+                return null;
+
+            try
+            {
+                return (TData)JsonUtility.FromJson(json, typeof(TData));
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError($"[LocalDataStorage] Failed to deserialize '{key.Name}': {exception}");
+                return null;
+            }
         }
 
         private IStorageBackend PickBackend(Type type)
@@ -261,11 +480,6 @@ namespace LocalDataStorage.Internal
             };
         }
 
-        private static string BuildKey(Type type, string slot)
-        {
-            return string.IsNullOrEmpty(slot) ? type.FullName : type.FullName + KEY_SLOT_SEPARATOR + slot;
-        }
-
         private static string ResolveFileRoot(LocalDataStorageConfig config)
         {
             if (!string.IsNullOrEmpty(config.FileAbsoluteRoot))
@@ -273,27 +487,6 @@ namespace LocalDataStorage.Internal
 
             string sub = string.IsNullOrEmpty(config.FileSubPath) ? LocalDataStorageConfig.DEFAULT_FILE_SUB_PATH : config.FileSubPath;
             return Path.Combine(Application.persistentDataPath, sub);
-        }
-
-        private static bool LooksLikeLegacyJson(byte[] bytes)
-        {
-            if (bytes.Length == 0) return false;
-            byte first = bytes[0];
-            // JSON always starts with '{', '[', or whitespace; versioned payload starts with a low-byte int (v1..v9 → 0x01..0x09 → not whitespace or '{'/'[').
-            return first == 0x7B /* '{' */ || first == 0x5B /* '[' */ || first == 0x20 || first == 0x09 || first == 0x0A || first == 0x0D;
-        }
-
-        private static void WriteInt32LE(byte[] buffer, int offset, int value)
-        {
-            buffer[offset + 0] = (byte)(value & 0xFF);
-            buffer[offset + 1] = (byte)((value >> 8) & 0xFF);
-            buffer[offset + 2] = (byte)((value >> 16) & 0xFF);
-            buffer[offset + 3] = (byte)((value >> 24) & 0xFF);
-        }
-
-        private static int ReadInt32LE(byte[] buffer, int offset)
-        {
-            return buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16) | (buffer[offset + 3] << 24);
         }
     }
 }

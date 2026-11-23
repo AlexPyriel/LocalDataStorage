@@ -1,5 +1,55 @@
 # Changelog
 
+## [4.0.0] - 2026-11-23
+
+Breaking release: a new storage format and a stricter contract. **Saves written by 1.x, 2.x and 3.x are not read.**
+They stay on disk and are ignored; `DeleteAll` removes old files from the save folder.
+
+### Changed
+
+- Storage format: magic, format, schema version, type, slot, IV and an HMAC-SHA256 signature over the record. The
+  signature detects damage; it is not protection against editing.
+- File names: a readable type name plus hashes of `Type.ToString()` and the slot. Any slot text works on every
+  file system, and names that differ only in case no longer collide.
+- `Save` validates what it replaces. A damaged current file is set aside as `.sav.damaged` instead of becoming the
+  backup. A save of a newer build, a save missing a migration step, or one encrypted with another pass phrase
+  throws `LocalDataWriteBlockedException` and stays untouched.
+- `Save` uses the runtime type of the payload, not the declared one.
+- `TryLoad` returns a new instance on every call.
+- A missing or throwing migration step blocks the save instead of loading unmigrated data.
+- Async calls apply in call order, capture the payload when called, run PlayerPrefs work on the main thread and
+  raise events on the main thread.
+- The encryption key is derived once per storage instance: a 1 KB save measured 3.45 ms before and 0.41 ms after
+  on a development Mac, validation included.
+- `IStorageBackend`: `Read` returns only the current entry; `ReadBackup`, `RestoreBackup` and `SetAside` added;
+  `Delete` removes the primary last.
+- The R3 adapter compiles only when `com.cysharp.r3` is installed.
+
+### Added
+
+- `ILocalDataStorage.GetStatus<T>(slot)` and `ELocalDataStatus`: `Missing`, `Available`, `Damaged`, `Blocked`.
+- `LocalDataWriteBlockedException`.
+- `GdfLocalDataStorage.jslib`, the WebGL IndexedDB flush the file backend calls.
+- Managed code stripping annotations for migration steps and the storage constructors.
+
+### Fixed
+
+- A damaged primary file (empty, truncated, garbage) no longer hides a valid backup, and the next save no longer
+  replaces that backup with the damaged file.
+- A valid backup is returned even when restoring the primary from it fails.
+- Schema versions 9, 10, 13 and 32 were read as version 1 and migrated again; versions 91, 123 and 265 could not be
+  loaded.
+- Date-like strings are no longer rewritten during migration.
+- Overlapping async saves no longer fail on a shared temporary file or let an older payload win.
+- `ListSlots` lists a slot that has only its backup left.
+- The package tests no longer erase the PlayerPrefs and save files of the project that runs them.
+
+### Notes
+
+- The 2.0.0 entry below says existing v1 saves are read unchanged. That was true only for non-generic types on the
+  PlayerPrefs backend: v1 keyed generic types by `Type.ToString()`, and switching to the file backend hid every
+  PlayerPrefs save.
+
 ## [3.0.0] - 2026-11-06
 
 Breaking release for projects on Zenject or Reflex. VContainer projects upgrade with no code changes.

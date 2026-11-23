@@ -1,4 +1,5 @@
 using Newtonsoft.Json.Linq;
+using UnityEngine.Scripting;
 
 namespace LocalDataStorage
 {
@@ -6,6 +7,11 @@ namespace LocalDataStorage
     /// Converts a stored payload JSON from one schema version to the next. Discovered automatically
     /// through the <c>MigrationForAttribute</c> attribute scan at storage startup.
     /// </summary>
+    /// <remarks>
+    /// Implementations must be pure and may run on a worker thread: they must not call the storage or Unity APIs.
+    /// Date-like values arrive as the original strings. Implementations are kept through managed code stripping.
+    /// </remarks>
+    [RequireImplementors]
     public interface ILocalDataMigration
     {
         /// <summary>

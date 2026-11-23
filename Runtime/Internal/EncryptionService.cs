@@ -1,111 +1,72 @@
 using System;
-using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
 namespace LocalDataStorage.Internal
 {
     /// <summary>
-    /// AES-256 encryption helper. Stateless. The pass phrase is salted per entry so that two writes
-    /// of the same plaintext produce different ciphertexts (prevents known-plaintext inference).
+    /// Encrypts payload bodies with AES-256-CBC and a fresh IV per save. The key is derived once per storage
+    /// instance, because derivation costs milliseconds and a save must not.
     /// </summary>
     internal sealed class EncryptionService
     {
-        private const int KEY_SIZE_BITS = 256;
-        private const int KEY_SIZE_BYTES = KEY_SIZE_BITS / 8;
-        private const int BLOCK_SIZE_BITS = 256;
-        private const int SALT_SIZE_BYTES = KEY_SIZE_BYTES;
-        private const int IV_SIZE_BYTES = KEY_SIZE_BYTES;
+        private const int KEY_SIZE_BYTES = 32;
         private const int DERIVATION_ITERATIONS = 1000;
-        private const int RANDOM_ENTROPY_SIZE_BYTES = 32;
 
-        /// <summary>Length of the salt + IV prefix prepended to the ciphertext.</summary>
-        public const int HEADER_SIZE_BYTES = SALT_SIZE_BYTES + IV_SIZE_BYTES;
+        private static readonly byte[] KEY_SALT = Encoding.UTF8.GetBytes("GDF.LocalDataStorage.Key.v1");
 
-        private readonly string _passPhrase;
+        private readonly Lazy<byte[]> _key;
 
+        /// <summary>Creates the service.</summary>
+        /// <param name="passPhrase">Pass phrase the key is derived from.</param>
         public EncryptionService(string passPhrase)
         {
             if (string.IsNullOrEmpty(passPhrase))
                 throw new ArgumentException("Pass phrase must be non-empty.", nameof(passPhrase));
 
-            _passPhrase = passPhrase;
+            _key = new Lazy<byte[]>(() => DeriveKey(passPhrase));
         }
 
-        /// <summary>Encrypts the plaintext to a self-contained blob: [salt][iv][ciphertext].</summary>
-        public byte[] Encrypt(byte[] plainBytes)
+        /// <summary>Encrypts a body.</summary>
+        /// <param name="plainBytes">Body to encrypt.</param>
+        /// <param name="iv">IV generated for this body.</param>
+        /// <returns>The encrypted body.</returns>
+        public byte[] Encrypt(byte[] plainBytes, out byte[] iv)
         {
-            if (plainBytes == null || plainBytes.Length == 0)
-                return Array.Empty<byte>();
+            using Aes cipher = CreateCipher();
+            cipher.GenerateIV();
+            iv = cipher.IV;
 
-            byte[] salt = GenerateRandomBytes();
-            byte[] iv = GenerateRandomBytes();
-
-            using Rfc2898DeriveBytes derive = new(_passPhrase, salt, DERIVATION_ITERATIONS);
-            byte[] key = derive.GetBytes(KEY_SIZE_BYTES);
-
-            using RijndaelManaged cipher = new()
-            {
-                BlockSize = BLOCK_SIZE_BITS,
-                Mode = CipherMode.CBC,
-                Padding = PaddingMode.PKCS7,
-            };
-
-            using ICryptoTransform encryptor = cipher.CreateEncryptor(key, iv);
-            using MemoryStream buffer = new();
-            using (CryptoStream crypto = new(buffer, encryptor, CryptoStreamMode.Write))
-            {
-                crypto.Write(plainBytes, 0, plainBytes.Length);
-                crypto.FlushFinalBlock();
-            }
-
-            byte[] cipherText = buffer.ToArray();
-            byte[] result = new byte[HEADER_SIZE_BYTES + cipherText.Length];
-            Buffer.BlockCopy(salt, 0, result, 0, SALT_SIZE_BYTES);
-            Buffer.BlockCopy(iv, 0, result, SALT_SIZE_BYTES, IV_SIZE_BYTES);
-            Buffer.BlockCopy(cipherText, 0, result, HEADER_SIZE_BYTES, cipherText.Length);
-            return result;
+            using ICryptoTransform encryptor = cipher.CreateEncryptor();
+            return encryptor.TransformFinalBlock(plainBytes, 0, plainBytes.Length);
         }
 
-        /// <summary>Decrypts the blob produced by <see cref="Encrypt"/>. Throws on malformed or wrong-key input.</summary>
-        public byte[] Decrypt(byte[] cipherBlob)
+        /// <summary>Decrypts a body.</summary>
+        /// <param name="cipherBytes">Encrypted body.</param>
+        /// <param name="iv">IV stored next to the body.</param>
+        /// <returns>The plain body.</returns>
+        public byte[] Decrypt(byte[] cipherBytes, byte[] iv)
         {
-            if (cipherBlob == null || cipherBlob.Length <= HEADER_SIZE_BYTES)
-                throw new ArgumentException("Cipher blob is shorter than the encryption header.", nameof(cipherBlob));
+            using Aes cipher = CreateCipher();
+            cipher.IV = iv;
 
-            byte[] salt = new byte[SALT_SIZE_BYTES];
-            byte[] iv = new byte[IV_SIZE_BYTES];
-            Buffer.BlockCopy(cipherBlob, 0, salt, 0, SALT_SIZE_BYTES);
-            Buffer.BlockCopy(cipherBlob, SALT_SIZE_BYTES, iv, 0, IV_SIZE_BYTES);
-            int payloadLength = cipherBlob.Length - HEADER_SIZE_BYTES;
-            byte[] cipherText = new byte[payloadLength];
-            Buffer.BlockCopy(cipherBlob, HEADER_SIZE_BYTES, cipherText, 0, payloadLength);
-
-            using Rfc2898DeriveBytes derive = new(_passPhrase, salt, DERIVATION_ITERATIONS);
-            byte[] key = derive.GetBytes(KEY_SIZE_BYTES);
-
-            using RijndaelManaged cipher = new()
-            {
-                BlockSize = BLOCK_SIZE_BITS,
-                Mode = CipherMode.CBC,
-                Padding = PaddingMode.PKCS7,
-            };
-
-            using ICryptoTransform decryptor = cipher.CreateDecryptor(key, iv);
-            using MemoryStream buffer = new(cipherText);
-            using CryptoStream crypto = new(buffer, decryptor, CryptoStreamMode.Read);
-            using MemoryStream output = new();
-            crypto.CopyTo(output);
-            return output.ToArray();
+            using ICryptoTransform decryptor = cipher.CreateDecryptor();
+            return decryptor.TransformFinalBlock(cipherBytes, 0, cipherBytes.Length);
         }
 
-        private static byte[] GenerateRandomBytes()
+        private static byte[] DeriveKey(string passPhrase)
         {
-            byte[] bytes = new byte[RANDOM_ENTROPY_SIZE_BYTES];
-            using RNGCryptoServiceProvider rng = new();
-            rng.GetBytes(bytes);
-            return bytes;
+            using Rfc2898DeriveBytes derive = new(passPhrase, KEY_SALT, DERIVATION_ITERATIONS);
+            return derive.GetBytes(KEY_SIZE_BYTES);
+        }
+
+        private Aes CreateCipher()
+        {
+            Aes cipher = Aes.Create();
+            cipher.Mode = CipherMode.CBC;
+            cipher.Padding = PaddingMode.PKCS7;
+            cipher.Key = _key.Value;
+            return cipher;
         }
     }
 }

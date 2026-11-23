@@ -1,47 +1,43 @@
-using System;
-using System.Text;
-using LocalDataStorage.Internal;
 using NUnit.Framework;
 using UnityEngine;
 
 namespace LocalDataStorage.Tests.EditMode
 {
     /// <summary>
-    /// Confirms that payloads written by com.gdf.local-data-storage v1.0.0 (base64 encrypted JSON
-    /// under <c>PlayerPrefs[typeof(T).ToString()]</c>) are still readable through v2.
+    /// Saves written before the v4 format are intentionally not read. They must not crash the game,
+    /// be mistaken for current data, or block saving.
     /// </summary>
     public sealed class BackwardCompatTests
     {
-        private const string LEGACY_PASS_PHRASE = LocalDataStorageConfig.DEFAULT_PASS_PHRASE;
+        private TestStorageSandbox _sandbox;
 
         [SetUp]
-        public void SetUp() => PlayerPrefs.DeleteAll();
+        public void SetUp() => _sandbox = new TestStorageSandbox();
 
         [TearDown]
-        public void TearDown() => PlayerPrefs.DeleteAll();
+        public void TearDown() => _sandbox.Dispose();
 
         [Test]
-        public void Load_V1EncryptedPayload_ReadsSuccessfully()
+        public void Load_V1EncryptedPayload_IsNotReadAndDoesNotBlockSaving()
         {
-            // Simulate a v1.0.0 save: JSON encoded directly, encrypted, base64 string in PlayerPrefs.
-            TestProgressData expected = new() { Level = 9, Coins = 999 };
-            string json = JsonUtility.ToJson(expected);
-            byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
-
-            EncryptionService encryption = new(LEGACY_PASS_PHRASE);
-            byte[] cipher = encryption.Encrypt(jsonBytes);
-            string base64 = Convert.ToBase64String(cipher);
-
             string key = typeof(TestProgressData).ToString();
-            PlayerPrefs.SetString(key, base64);
-            // v1 kept a key registry under the same name; v2's PlayerPrefsStorageBackend reads the registry
-            // on DeleteAll but Read works even without a registry entry.
-            PlayerPrefs.Save();
+            string json = JsonUtility.ToJson(new TestProgressData { Level = 9, Coins = 999 });
+            PlayerPrefs.SetString(_sandbox.PrefsPrefix + key, LegacyPayloadWriter.Write(json));
 
-            ILocalDataStorage storage = new LocalDataStorage.Internal.LocalDataStorage();
-            Assert.IsTrue(storage.TryLoad(out TestProgressData loaded));
-            Assert.AreEqual(9, loaded.Level);
-            Assert.AreEqual(999, loaded.Coins);
+            try
+            {
+                ILocalDataStorage storage = _sandbox.Create(BackendType.PlayerPrefs);
+                Assert.IsFalse(storage.TryLoad(out TestProgressData _));
+
+                storage.Save(new TestProgressData { Level = 1 });
+                Assert.IsTrue(_sandbox.Create(BackendType.PlayerPrefs).TryLoad(out TestProgressData loaded));
+                Assert.AreEqual(1, loaded.Level);
+            }
+            finally
+            {
+                PlayerPrefs.DeleteKey(_sandbox.PrefsPrefix + key);
+                PlayerPrefs.Save();
+            }
         }
     }
 }

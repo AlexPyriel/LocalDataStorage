@@ -3,31 +3,50 @@ using System.Collections.Generic;
 namespace LocalDataStorage
 {
     /// <summary>
-    /// Low-level key-value storage backend. Operates on raw byte blobs; encryption, JSON
-    /// serialization and migration happen in <see cref="ILocalDataStorage"/> before/after a backend
-    /// call. Implementations must make <see cref="Write"/> safe against crashes mid-write (atomic
-    /// semantics or best-effort .bak recovery).
+    /// Low-level key-value storage backend. Operates on raw byte blobs and does not judge them: validation,
+    /// encryption, JSON serialization and migration happen in <see cref="ILocalDataStorage"/>, which also decides
+    /// when the backup is used and when a damaged entry is set aside.
     /// </summary>
     public interface IStorageBackend
     {
-        /// <summary>Writes raw bytes under the key. On failure the previous value should remain readable (atomic replace).</summary>
+        /// <summary>
+        /// Writes raw bytes under the key. An existing entry becomes the backup, so the caller sets a damaged entry
+        /// aside first. On failure the previous value stays readable.
+        /// </summary>
         /// <param name="key">Opaque storage key (produced by the storage from type + slot).</param>
         /// <param name="bytes">Raw payload. Length-0 or null is treated as a delete.</param>
-        void Write(string key, byte[] bytes);
+        public void Write(string key, byte[] bytes);
 
-        /// <summary>Reads raw bytes stored under the key. Returns <see langword="null"/> when no entry exists.</summary>
+        /// <summary>Reads the current entry.</summary>
         /// <param name="key">Opaque storage key.</param>
-        /// <returns>Payload bytes or <see langword="null"/> when missing / unreadable.</returns>
-        byte[] Read(string key);
+        /// <returns>Stored bytes, or <see langword="null"/> when there is no entry.</returns>
+        public byte[] Read(string key);
 
-        /// <summary>Removes the entry under the key. No-op when no entry exists.</summary>
+        /// <summary>Reads the previous entry.</summary>
         /// <param name="key">Opaque storage key.</param>
-        void Delete(string key);
+        /// <returns>Backup bytes, or <see langword="null"/> when there is no backup.</returns>
+        public byte[] ReadBackup(string key);
 
-        /// <summary>Returns every key currently stored. Used by <c>DeleteAll</c> and <c>ListSlots&lt;T&gt;</c>.</summary>
-        IEnumerable<string> EnumerateKeys();
+        /// <summary>Makes the backup the current entry again while keeping the backup itself.</summary>
+        /// <param name="key">Opaque storage key.</param>
+        public void RestoreBackup(string key);
+
+        /// <summary>
+        /// Moves a damaged entry out of the way, keeping one copy for diagnostics. Takes the backup when there is
+        /// no current entry.
+        /// </summary>
+        /// <param name="key">Opaque storage key.</param>
+        public void SetAside(string key);
+
+        /// <summary>Removes the entry, its backup and its set-aside copy. The current entry goes last.</summary>
+        /// <param name="key">Opaque storage key.</param>
+        public void Delete(string key);
+
+        /// <summary>Returns every key that has a current or backup entry.</summary>
+        /// <returns>The stored keys.</returns>
+        public IEnumerable<string> EnumerateKeys();
 
         /// <summary>Removes every entry stored by this backend. May be destructive — only clears what this backend owns.</summary>
-        void DeleteAll();
+        public void DeleteAll();
     }
 }

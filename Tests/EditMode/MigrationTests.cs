@@ -1,5 +1,3 @@
-using System;
-using System.IO;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
@@ -25,39 +23,26 @@ namespace LocalDataStorage.Tests.EditMode
 
     public sealed class MigrationTests
     {
-        private string _dir;
+        private TestStorageSandbox _sandbox;
         private ILocalDataStorage _storage;
 
         [SetUp]
         public void SetUp()
         {
-            _dir = Path.Combine(Path.GetTempPath(), "gdf-lds-mig-" + Guid.NewGuid().ToString("N"));
-            _storage = new Internal.LocalDataStorage(
-                LocalDataStorageConfig.Default()
-                    .WithFileBackend()
-                    .WithFileAbsoluteRoot(_dir)
-                    .WithoutEncryption());
+            _sandbox = new TestStorageSandbox();
+            _storage = _sandbox.Create();
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (Directory.Exists(_dir))
-                Directory.Delete(_dir, recursive: true);
+            _sandbox.Dispose();
         }
 
         [Test]
         public void Load_WithLowerVersion_RunsMigrationChain()
         {
-            // Pre-populate the file as if it was saved by schema v1 (prefix int = 1).
-            string json = "{\"Coins\":100}";
-            byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes(json);
-            byte[] payload = new byte[4 + jsonBytes.Length];
-            payload[0] = 1; // version 1
-            Buffer.BlockCopy(jsonBytes, 0, payload, 4, jsonBytes.Length);
-
-            Directory.CreateDirectory(_dir);
-            File.WriteAllBytes(Path.Combine(_dir, typeof(MigratedData).FullName + ".sav"), payload);
+            TestPayloadFactory.Write(_sandbox.Root, typeof(MigratedData), 1, "{\"Coins\":100}");
 
             Assert.IsTrue(_storage.TryLoad(out MigratedData loaded));
             Assert.AreEqual(100, loaded.Coins, "Original value should survive the migration.");
