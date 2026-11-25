@@ -21,14 +21,34 @@ namespace LocalDataStorage.Internal
 
         private readonly string _rootDirectory;
 
+        /// <summary>
+        /// Creates the backend and its folder. A missing root (the platform gave no persistent data path) or a folder
+        /// that cannot be created leaves the backend unavailable for the session instead of throwing: reads and
+        /// writes then throw <see cref="IOException"/>, which the storage reports as unreadable right now.
+        /// </summary>
+        /// <param name="rootDirectory">Save folder, or <see langword="null"/> when the platform gave none.</param>
         public FileStorageBackend(string rootDirectory)
         {
-            if (string.IsNullOrEmpty(rootDirectory))
-                throw new ArgumentException("Root directory must be non-empty.", nameof(rootDirectory));
-
             _rootDirectory = rootDirectory;
-            Directory.CreateDirectory(_rootDirectory);
+
+            if (string.IsNullOrEmpty(rootDirectory))
+            {
+                UnavailableReason = "the platform gave no persistent data path";
+                return;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(_rootDirectory);
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
+            {
+                UnavailableReason = $"the save folder '{rootDirectory}' cannot be created ({exception.Message})";
+            }
         }
+
+        /// <summary>Why file saves are unavailable this session, or <see langword="null"/> when they work.</summary>
+        internal string UnavailableReason { get; }
 
         /// <summary>Resolves the primary save path for the given key (public for tests).</summary>
         internal string PathFor(string key) => Path.Combine(_rootDirectory, key + SAVE_EXTENSION);
@@ -38,6 +58,8 @@ namespace LocalDataStorage.Internal
 
         public void Write(string key, byte[] bytes)
         {
+            ThrowIfUnavailable();
+
             if (bytes == null || bytes.Length == 0)
             {
                 Delete(key);
@@ -66,14 +88,24 @@ namespace LocalDataStorage.Internal
         }
 
         /// <inheritdoc />
-        public byte[] Read(string key) => ReadIfExists(PathFor(key));
+        public byte[] Read(string key)
+        {
+            ThrowIfUnavailable();
+            return ReadIfExists(PathFor(key));
+        }
 
         /// <inheritdoc />
-        public byte[] ReadBackup(string key) => ReadIfExists(BackupPathFor(key));
+        public byte[] ReadBackup(string key)
+        {
+            ThrowIfUnavailable();
+            return ReadIfExists(BackupPathFor(key));
+        }
 
         /// <inheritdoc />
         public void RestoreBackup(string key)
         {
+            ThrowIfUnavailable();
+
             byte[] backup = ReadBackup(key);
             if (backup == null)
                 return;
@@ -92,6 +124,8 @@ namespace LocalDataStorage.Internal
         /// <inheritdoc />
         public void SetAside(string key)
         {
+            ThrowIfUnavailable();
+
             string source = PathFor(key);
             if (!File.Exists(source))
                 source = BackupPathFor(key);
@@ -109,6 +143,8 @@ namespace LocalDataStorage.Internal
         /// <inheritdoc />
         public void Delete(string key)
         {
+            ThrowIfUnavailable();
+
             // The primary goes last: a delete stopped halfway must not roll the player back to the backup.
             DeleteIfExists(TempPathFor(key));
             DeleteIfExists(AsidePathFor(key));
@@ -122,7 +158,7 @@ namespace LocalDataStorage.Internal
         public IEnumerable<string> EnumerateKeys()
         {
             HashSet<string> keys = new(StringComparer.Ordinal);
-            if (!Directory.Exists(_rootDirectory))
+            if (UnavailableReason != null || !Directory.Exists(_rootDirectory))
                 return keys;
 
             foreach (string path in Directory.EnumerateFiles(_rootDirectory, "*", SearchOption.TopDirectoryOnly))
@@ -140,6 +176,8 @@ namespace LocalDataStorage.Internal
         /// <inheritdoc />
         public void DeleteAll()
         {
+            ThrowIfUnavailable();
+
             if (!Directory.Exists(_rootDirectory))
                 return;
 
@@ -150,6 +188,12 @@ namespace LocalDataStorage.Internal
             }
 
             FlushWebGL();
+        }
+
+        private void ThrowIfUnavailable()
+        {
+            if (UnavailableReason != null)
+                throw new IOException($"File saves are unavailable this session: {UnavailableReason}.");
         }
 
         private string TempPathFor(string key) => Path.Combine(_rootDirectory, key + TEMP_EXTENSION);

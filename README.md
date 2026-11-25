@@ -17,6 +17,8 @@ Assembly name: `GDF.LocalDataStorage`
 - **Status.** `GetStatus<T>()` tells `Missing`, `Available`, `Damaged` and `Blocked` apart without loading.
 - **Pluggable backends.** `FileStorageBackend` (one `.sav` per key under `Application.persistentDataPath/saves/`,
   flushed atomic write, `.bak` copy, WebGL IndexedDB flush) and `PlayerPrefsStorageBackend` (no backup copy).
+  When the platform gives no persistent data path or the folder cannot be created, the game still starts: file-backed
+  data is `Blocked` for that session (nothing loads, `Save` throws) and an error is logged.
 - **Per-type backend override** via `[Storage(BackendType.File)]` on a `LocalData` subclass.
 - **Slots.** `Save<T>(string slot, T)`, `TryLoad<T>(string slot, out T)`, `ListSlots<T>()`. Any slot text works,
   including `/`, `:` and names that differ only in case.

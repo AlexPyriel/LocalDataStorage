@@ -37,6 +37,9 @@ They stay on disk and are ignored; `DeleteAll` removes old files from the save f
 - A damaged primary file (empty, truncated, garbage) no longer hides a valid backup, and the next save no longer
   replaces that backup with the damaged file.
 - A valid backup is returned even when restoring the primary from it fails.
+- A save folder that cannot be created no longer stops the game at startup: with no persistent data path (Android
+  without shared storage) or an unwritable folder, file-backed data is `Blocked` for the session — loads find
+  nothing, saves throw `LocalDataWriteBlockedException` — and an error is logged. PlayerPrefs-backed data keeps working.
 - Schema versions 9, 10, 13 and 32 were read as version 1 and migrated again; versions 91, 123 and 265 could not be
   loaded.
 - Date-like strings are no longer rewritten during migration.

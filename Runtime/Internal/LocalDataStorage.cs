@@ -50,7 +50,11 @@ namespace LocalDataStorage.Internal
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _playerPrefsBackend = new PlayerPrefsStorageBackend(config.PlayerPrefsPrefix);
-            _fileBackend = new FileStorageBackend(ResolveFileRoot(config));
+            FileStorageBackend fileBackend = new(ResolveFileRoot(config, Application.persistentDataPath));
+            if (fileBackend.UnavailableReason != null)
+                Debug.LogError($"[LocalDataStorage] File saves are unavailable this session: {fileBackend.UnavailableReason}. The game runs; file-backed data is neither loaded nor saved until the next launch.");
+
+            _fileBackend = fileBackend;
             _encryption = new EncryptionService(config.PassPhrase);
             _migrations = new MigrationRegistry();
         }
@@ -480,13 +484,20 @@ namespace LocalDataStorage.Internal
             };
         }
 
-        private static string ResolveFileRoot(LocalDataStorageConfig config)
+        /// <summary>
+        /// Save folder for the file backend, or <see langword="null"/> when the platform gave no persistent data path
+        /// (Android without shared storage, tvOS): a relative path would point at the process folder.
+        /// </summary>
+        internal static string ResolveFileRoot(LocalDataStorageConfig config, string persistentDataPath)
         {
             if (!string.IsNullOrEmpty(config.FileAbsoluteRoot))
                 return config.FileAbsoluteRoot;
 
+            if (string.IsNullOrEmpty(persistentDataPath))
+                return null;
+
             string sub = string.IsNullOrEmpty(config.FileSubPath) ? LocalDataStorageConfig.DEFAULT_FILE_SUB_PATH : config.FileSubPath;
-            return Path.Combine(Application.persistentDataPath, sub);
+            return Path.Combine(persistentDataPath, sub);
         }
     }
 }
