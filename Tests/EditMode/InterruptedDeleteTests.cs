@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>A delete that stops halfway must not bring the deleted save back from its backup.</summary>
     public sealed class InterruptedDeleteTests

@@ -1,7 +1,7 @@
 using System.IO;
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>A save this build cannot upgrade is refused and left byte-for-byte intact.</summary>
     public sealed class SchemaVersionTests

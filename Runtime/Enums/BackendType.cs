@@ -1,4 +1,4 @@
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Pluggable storage backend selection for <see cref="ILocalDataStorage"/>. The default backend

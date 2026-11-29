@@ -1,4 +1,4 @@
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>Outcome of one <see cref="ICloudSaveSync.SyncAsync"/> attempt.</summary>
     public enum ECloudSyncResult

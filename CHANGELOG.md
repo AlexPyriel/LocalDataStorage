@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.0.0] - Unreleased
+
+### Changed (breaking)
+
+- Namespaces carry the `GDF.` prefix: `LocalDataStorage` → `GDF.LocalDataStorage` (with `.Internal`, `.R3` and
+  `.Installers.VContainer`). Replace `using LocalDataStorage;` with `using GDF.LocalDataStorage;`. Assembly names do
+  not change.
+- The cloud sync state saved by 4.0.0 is not read. On the first sync after the update, a device holding both local and
+  cloud data asks the game's conflict resolver once (`BothChanged`); a device with only one copy keeps it.
+
 ## [4.0.0] - 2026-11-29
 
 Breaking release: a new storage format and a stricter contract. **Saves written by 1.x, 2.x and 3.x are not read.**

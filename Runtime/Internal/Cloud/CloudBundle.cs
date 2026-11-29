@@ -4,7 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// The single blob a cloud provider stores: a header (bundle id, save time, device, account) and the sealed entries of

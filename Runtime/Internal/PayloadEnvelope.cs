@@ -3,7 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// On-disk record: <c>magic, format, flags, schema, type, slot, iv, body, signature</c>.

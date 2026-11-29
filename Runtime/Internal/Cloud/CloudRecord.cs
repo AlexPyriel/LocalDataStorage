@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// One sealed entry of a cloud bundle: the exact bytes the storage wrote locally, plus what its envelope says about them.

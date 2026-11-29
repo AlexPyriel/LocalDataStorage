@@ -2,7 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// Encrypts payload bodies with AES-256-CBC and a fresh IV per save. The key is derived once per storage

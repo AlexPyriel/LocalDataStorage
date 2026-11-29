@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Declares the current schema version of a <see cref="LocalData"/>-derived type. Payloads loaded

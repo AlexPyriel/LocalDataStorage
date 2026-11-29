@@ -10,7 +10,7 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Scripting;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// Default <see cref="ILocalDataStorage"/>. Every operation runs under one lock and in call order: async file

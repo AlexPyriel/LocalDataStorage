@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine.TestTools;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>
     /// Gives one test its own save folder and PlayerPrefs namespace. No test may build a storage without it:

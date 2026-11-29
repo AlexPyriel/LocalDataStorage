@@ -1,4 +1,4 @@
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>Result of inspecting what is stored under a key, before anything is loaded or overwritten.</summary>
     internal readonly struct StoredPayload

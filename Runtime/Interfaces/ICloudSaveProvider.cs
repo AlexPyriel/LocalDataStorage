@@ -1,7 +1,7 @@
 using System.Threading;
 using Cysharp.Threading.Tasks;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Transport to one cloud (Google Play Saved Games, iCloud, Steam Remote Storage, UGS Cloud Save). The game implements

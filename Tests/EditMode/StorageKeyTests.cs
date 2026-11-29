@@ -2,7 +2,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Every slot name and type maps to its own safe file.</summary>
     public sealed class StorageKeyTests

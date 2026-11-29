@@ -1,9 +1,9 @@
 using System;
 using System.IO;
 using System.Text;
-using LocalDataStorage.Internal;
+using GDF.LocalDataStorage.Internal;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Writes a save exactly as a build with the given schema version would. The only test code that knows the on-disk format.</summary>
     internal static class TestPayloadFactory

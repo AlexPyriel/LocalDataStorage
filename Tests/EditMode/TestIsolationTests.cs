@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>The suite must never erase the PlayerPrefs or files of the project that runs it.</summary>
     public sealed class TestIsolationTests

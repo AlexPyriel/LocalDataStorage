@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>Describes an uploaded bundle for platform metadata, such as the description and time of a Saved Games entry.</summary>
     public sealed class CloudSaveSummary

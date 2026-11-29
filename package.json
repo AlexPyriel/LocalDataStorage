@@ -1,6 +1,6 @@
 {
   "name": "com.gdf.local-data-storage",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "displayName": "GDF Local Data Storage",
   "description": "Typed, crash-safe local data storage for Unity: signed saves with backup recovery, pluggable backends (PlayerPrefs / file), any slot names, schema migrations, change events, synchronous and UniTask-based async APIs, VContainer installer; plain public types for other DI containers.",
   "unity": "6000.0",

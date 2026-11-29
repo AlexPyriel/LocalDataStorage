@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Keeps the <see cref="CloudSyncAttribute"/> data of <see cref="ILocalDataStorage"/> in step with one cloud. Saves stay

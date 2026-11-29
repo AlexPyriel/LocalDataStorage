@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Thrown by a save that would destroy a stored payload this build cannot use

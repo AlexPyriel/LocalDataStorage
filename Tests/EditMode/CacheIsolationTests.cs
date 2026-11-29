@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Callers can never change what counts as stored without calling Save.</summary>
     public sealed class CacheIsolationTests

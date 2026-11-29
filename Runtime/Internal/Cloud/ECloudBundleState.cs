@@ -1,4 +1,4 @@
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>What <see cref="CloudBundle.Read"/> found in downloaded bytes.</summary>
     internal enum ECloudBundleState

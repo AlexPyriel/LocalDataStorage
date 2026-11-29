@@ -1,7 +1,7 @@
 using VContainer;
 using VContainer.Unity;
 
-namespace LocalDataStorage.Installers.VContainer
+namespace GDF.LocalDataStorage.Installers.VContainer
 {
     /// <summary>
     /// Registers LocalDataStorage package services in a VContainer container. Fluent configuration:

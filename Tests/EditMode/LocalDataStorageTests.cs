@@ -1,7 +1,7 @@
 using System;
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     [System.Serializable]
     internal sealed class TestProgressData : LocalData

@@ -1,4 +1,4 @@
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>State of a stored payload. Tells "there is no save" apart from "there is a save that cannot be used".</summary>
     public enum ELocalDataStatus

@@ -1,4 +1,4 @@
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>Why a <see cref="CloudConflict"/> was raised.</summary>
     public enum ECloudConflictReason

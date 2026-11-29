@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>A cloud held in memory, shared by the "devices" of one test. Can go offline, switch account or never answer.</summary>
     internal sealed class InMemoryCloudSaveProvider : ICloudSaveProvider

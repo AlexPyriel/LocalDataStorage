@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// What this device remembers about its last sync: which account and which cloud bundle it matched, and whether local

@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Marks a <see cref="LocalData"/> type as part of the cloud save. Only marked types travel to the cloud through

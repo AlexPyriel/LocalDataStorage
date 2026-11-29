@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// The two copies an <see cref="ICloudConflictResolver"/> chooses between. Either side can be read as game data, so a

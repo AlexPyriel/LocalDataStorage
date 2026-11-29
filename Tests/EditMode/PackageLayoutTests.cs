@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine.Scripting;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Files and annotations the package needs on platforms an EditMode run cannot exercise.</summary>
     public sealed class PackageLayoutTests

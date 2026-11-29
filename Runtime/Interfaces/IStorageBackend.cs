@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Low-level key-value storage backend. Operates on raw byte blobs and does not judge them: validation,

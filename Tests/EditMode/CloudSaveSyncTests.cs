@@ -4,11 +4,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Cysharp.Threading.Tasks;
-using LocalDataStorage.Internal;
+using GDF.LocalDataStorage.Internal;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Cloud saves: who wins, what travels, what happens offline, after an account change and with a newer build.</summary>
     public sealed class CloudSaveSyncTests

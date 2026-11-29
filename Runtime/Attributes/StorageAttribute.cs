@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Overrides the installer-configured default backend for a single <see cref="LocalData"/> type.

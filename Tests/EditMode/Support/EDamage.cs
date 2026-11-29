@@ -1,4 +1,4 @@
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Ways a save file gets damaged on a device.</summary>
     public enum EDamage

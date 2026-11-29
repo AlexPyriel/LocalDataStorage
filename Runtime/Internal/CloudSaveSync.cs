@@ -5,7 +5,7 @@ using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Scripting;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// Default <see cref="ICloudSaveSync"/>. Packs every <see cref="CloudSyncAttribute"/> entry of the storage into one

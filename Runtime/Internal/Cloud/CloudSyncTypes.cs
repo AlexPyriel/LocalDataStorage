@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// The concrete <see cref="LocalData"/> types that travel to the cloud: those marked with <see cref="CloudSyncAttribute"/> in

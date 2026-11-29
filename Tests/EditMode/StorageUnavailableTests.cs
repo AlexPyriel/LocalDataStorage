@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>
     /// The save folder cannot be created (Android without shared storage gives an empty persistent path): the game still

@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     [Serializable]
     [DataVersion(13)]

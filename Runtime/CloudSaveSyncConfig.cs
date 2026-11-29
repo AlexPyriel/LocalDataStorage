@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Timing of <see cref="ICloudSaveSync"/> and the extra types it carries. Immutable: every <c>With*</c> call returns a copy.

@@ -1,8 +1,8 @@
 using System.IO;
-using LocalDataStorage.Internal;
+using GDF.LocalDataStorage.Internal;
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>The status separates "no save" from "a save that cannot be used".</summary>
     public sealed class StatusTests

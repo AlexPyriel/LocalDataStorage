@@ -1,7 +1,7 @@
 using Newtonsoft.Json.Linq;
 using UnityEngine.Scripting;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Converts a stored payload JSON from one schema version to the next. Discovered automatically

@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Serves as the serializable base type for payloads persisted through <see cref="ILocalDataStorage" />.

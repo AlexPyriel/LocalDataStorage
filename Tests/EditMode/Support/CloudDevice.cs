@@ -1,7 +1,7 @@
 using System;
-using LocalDataStorage.Internal;
+using GDF.LocalDataStorage.Internal;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>One simulated device: its own sandboxed storage and a cloud sync over the shared provider, with a test clock.</summary>
     internal sealed class CloudDevice : IDisposable

@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Progress that travels to the cloud.</summary>
     [Serializable]

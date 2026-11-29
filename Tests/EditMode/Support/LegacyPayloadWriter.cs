@@ -2,7 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Produces a payload exactly as com.gdf.local-data-storage v1.0.0 stored it in PlayerPrefs.</summary>
     internal static class LegacyPayloadWriter

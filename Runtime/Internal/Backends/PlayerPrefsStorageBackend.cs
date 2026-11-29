@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace LocalDataStorage.Internal
+namespace GDF.LocalDataStorage.Internal
 {
     /// <summary>
     /// <see cref="IStorageBackend"/> that stores base64-encoded blobs in <see cref="PlayerPrefs"/>. Keeps no backup,

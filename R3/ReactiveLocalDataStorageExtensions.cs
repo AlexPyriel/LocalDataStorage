@@ -1,7 +1,7 @@
 using System;
 using R3;
 
-namespace LocalDataStorage.R3
+namespace GDF.LocalDataStorage.R3
 {
     /// <summary>
     /// R3 bridge over <see cref="ILocalDataStorage"/> events. Each extension exposes one of the

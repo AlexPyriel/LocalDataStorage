@@ -1,7 +1,7 @@
 using System.Threading;
 using Cysharp.Threading.Tasks;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>Answers every conflict with a fixed choice and remembers what it was shown.</summary>
     internal sealed class ScriptedConflictResolver : ICloudConflictResolver

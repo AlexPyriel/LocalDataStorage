@@ -1,9 +1,9 @@
 using System;
 using System.IO;
-using LocalDataStorage.Internal;
+using GDF.LocalDataStorage.Internal;
 using NUnit.Framework;
 
-namespace LocalDataStorage.Tests.EditMode
+namespace GDF.LocalDataStorage.Tests.EditMode
 {
     /// <summary>
     /// Exercises <see cref="FileStorageBackend"/> atomic write + .bak fallback. The backend promises:

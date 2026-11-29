@@ -63,7 +63,7 @@ numbers from a package's own `dependencies`, so it cannot fetch git-hosted ones 
 already has:
 
 ```json
-"com.gdf.local-data-storage": "https://github.com/AlexPyriel/LocalDataStorage.git#v4.0.0",
+"com.gdf.local-data-storage": "https://github.com/AlexPyriel/LocalDataStorage.git#v5.0.0",
 "com.cysharp.unitask": "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.11"
 ```
 
@@ -72,7 +72,7 @@ For development tracking (not recommended for production), use `#main` instead o
 You can also install it from Unity Package Manager:
 
 - `Window -> Package Manager -> + -> Add package from git URL...`
-- `https://github.com/AlexPyriel/LocalDataStorage.git#v4.0.0`
+- `https://github.com/AlexPyriel/LocalDataStorage.git#v5.0.0`
 
 ## Usage
 
@@ -253,7 +253,7 @@ Save times come from the device clocks, so a device with a wrong clock can win o
 `GDF.LocalDataStorage` is the runtime assembly. The R3 bridge lives in `GDF.LocalDataStorage.R3` and compiles only
 when `com.cysharp.r3` is installed. The VContainer installer lives in `GDF.LocalDataStorage.Installers.VContainer`
 and compiles only when `jp.hadashikick.vcontainer` is installed. The service implementations
-(`LocalDataStorage.Internal.LocalDataStorage`, `LocalDataStorage.Internal.CloudSaveSync`) are `public sealed`;
+(`GDF.LocalDataStorage.Internal.LocalDataStorage`, `GDF.LocalDataStorage.Internal.CloudSaveSync`) are `public sealed`;
 backends, encryption, the migration registry and the cloud bundle format stay internal.
 
 ## Using with Zenject / Reflex

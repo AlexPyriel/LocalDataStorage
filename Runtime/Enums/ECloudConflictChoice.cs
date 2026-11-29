@@ -1,4 +1,4 @@
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>Copy kept by an <see cref="ICloudConflictResolver"/>.</summary>
     public enum ECloudConflictChoice

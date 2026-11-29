@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Immutable configuration passed to <see cref="Internal.LocalDataStorage"/>. Built through the

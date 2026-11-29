@@ -1,6 +1,6 @@
 using System;
 
-namespace LocalDataStorage
+namespace GDF.LocalDataStorage
 {
     /// <summary>
     /// Marks a class implementing <see cref="ILocalDataMigration"/> as the migration step for a
