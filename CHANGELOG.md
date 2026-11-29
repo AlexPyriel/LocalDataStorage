@@ -1,6 +1,6 @@
 # Changelog
 
-## [4.0.0] - 2026-11-23
+## [4.0.0] - 2026-11-29
 
 Breaking release: a new storage format and a stricter contract. **Saves written by 1.x, 2.x and 3.x are not read.**
 They stay on disk and are ignored; `DeleteAll` removes old files from the save folder.
