@@ -305,6 +305,141 @@ namespace LocalDataStorage.Internal
                 Task.WaitAny(pending);
         }
 
+        // ---------- cloud sync support ----------
+
+        /// <summary>
+        /// Reads the sealed entries of the given types exactly as stored. An unreadable current entry falls back to its
+        /// backup; an entry with neither is left out.
+        /// </summary>
+        internal List<CloudRecord> ReadCloudRecords(IReadOnlyCollection<Type> types, Func<string, Type> resolveType)
+        {
+            List<CloudRecord> records = new();
+
+            WaitForPending();
+            lock (_gate)
+            {
+                foreach (Type type in types)
+                {
+                    IStorageBackend backend = PickBackend(type);
+                    string prefix = StorageKey.PrefixOf(type);
+                    foreach (string name in new List<string>(backend.EnumerateKeys()))
+                    {
+                        if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                            continue;
+
+                        try
+                        {
+                            if (TryOpenCloudRecord(type, name, backend.Read(name), resolveType, out CloudRecord record)
+                                || TryOpenCloudRecord(type, name, backend.ReadBackup(name), resolveType, out record))
+                            {
+                                records.Add(record);
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            Debug.LogWarning($"[LocalDataStorage] Left '{name}' out of the cloud save: {exception.Message}");
+                        }
+                    }
+                }
+            }
+
+            return records;
+        }
+
+        /// <summary>
+        /// Makes the stored entries of the given types match the incoming ones: changed entries are written (the replaced
+        /// copy becomes the backup), entries missing from <paramref name="incoming"/> are deleted. Raises no storage events.
+        /// </summary>
+        /// <returns>The types whose stored data changed.</returns>
+        internal IReadOnlyCollection<Type> ReplaceCloudRecords(IReadOnlyCollection<Type> types, IReadOnlyList<CloudRecord> incoming)
+        {
+            HashSet<Type> changed = new();
+
+            WaitForPending();
+            lock (_gate)
+            {
+                foreach (Type type in types)
+                {
+                    IStorageBackend backend = PickBackend(type);
+                    string prefix = StorageKey.PrefixOf(type);
+                    HashSet<string> stale = new(StringComparer.Ordinal);
+                    foreach (string name in backend.EnumerateKeys())
+                    {
+                        if (name.StartsWith(prefix, StringComparison.Ordinal))
+                            stale.Add(name);
+                    }
+
+                    foreach (CloudRecord record in incoming)
+                    {
+                        if (record.Type != type)
+                            continue;
+
+                        StorageKey key = StorageKey.For(type, record.Slot);
+                        stale.Remove(key.Name);
+
+                        byte[] current = backend.Read(key.Name);
+                        if (current != null && current.AsSpan().SequenceEqual(record.Bytes))
+                            continue;
+
+                        StoredPayload stored = Inspect(type, key, backend);
+                        if (stored.Status == ELocalDataStatus.Blocked)
+                        {
+                            Debug.LogWarning($"[LocalDataStorage] Kept local {type.Name} (slot '{key.Slot}') over the cloud copy: {stored.Problem}");
+                            continue;
+                        }
+
+                        if (stored.PrimaryDamaged)
+                            backend.SetAside(key.Name);
+
+                        backend.Write(key.Name, record.Bytes);
+                        _cache.Remove(key.Name);
+                        changed.Add(type);
+                    }
+
+                    foreach (string name in stale)
+                    {
+                        backend.Delete(name);
+                        _cache.Remove(name);
+                        changed.Add(type);
+                    }
+                }
+            }
+
+            return changed;
+        }
+
+        /// <summary>Reads the local data of a type and slot as JSON, or <see langword="null"/> when it is missing or unusable.</summary>
+        internal string ReadJson(Type type, string slot)
+        {
+            WaitForPending();
+            return ReadPayload(type, StorageKey.For(type, slot));
+        }
+
+        /// <summary>Decodes a sealed entry that is not stored locally (a cloud copy) into JSON, migrating it when older.</summary>
+        internal string DecodeSealed(Type type, byte[] record)
+        {
+            if (!TryOpenOwn(StorageKey.For(type, ReadSlot(record)), record, out PayloadEnvelope envelope))
+                return null;
+
+            lock (_gate)
+            {
+                StoredPayload stored = Decode(type, envelope, primaryDamaged: false, fromBackup: false);
+                return stored.Status == ELocalDataStatus.Available ? stored.Json : null;
+            }
+        }
+
+        private static string ReadSlot(byte[] record) =>
+            PayloadEnvelope.TryOpen(record, out PayloadEnvelope envelope) ? envelope.Slot : string.Empty;
+
+        private static bool TryOpenCloudRecord(Type type, string name, byte[] bytes, Func<string, Type> resolveType, out CloudRecord record)
+        {
+            if (!CloudRecord.TryOpen(bytes, resolveType, out record) || record.Type != type)
+                return false;
+
+            // The envelope must belong to the entry it was read from, as for a local load.
+            return StorageKey.For(type, record.Slot).Name == name;
+        }
+
         // ---------- payload work ----------
 
         private void WritePayload(Type type, StorageKey key, string json)

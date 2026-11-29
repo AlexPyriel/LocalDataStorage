@@ -31,6 +31,10 @@ They stay on disk and are ignored; `DeleteAll` removes old files from the save f
 - `LocalDataWriteBlockedException`.
 - `GdfLocalDataStorage.jslib`, the WebGL IndexedDB flush the file backend calls.
 - Managed code stripping annotations for migration steps and the storage constructors.
+- Cloud saves: `ICloudSaveSync` and its implementation `CloudSaveSync`, `ICloudSaveProvider` for the game's adapter,
+  `ICloudConflictResolver` and `CloudConflict`, `[CloudSync]`, `CloudSaveSyncConfig`, `CloudSaveSummary`,
+  `ECloudSyncResult`, `ECloudConflictChoice`, `ECloudConflictReason`. The VContainer installer registers
+  `ICloudSaveSync`; it syncs when the container holds an `ICloudSaveProvider`.
 
 ### Fixed
 

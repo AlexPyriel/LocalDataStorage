@@ -15,7 +15,7 @@ namespace LocalDataStorage
         /// <summary>
         /// Blobs stored as individual files under <c>Application.persistentDataPath/&lt;subPath&gt;/</c>, one per
         /// <c>(type, slot)</c> pair, with a flushed atomic write and a <c>.bak</c> copy. Preferred for progress and
-        /// larger payloads. Cloud saves (Steam Cloud, iCloud, Google Play) are not automatic: the game integrates them.
+        /// larger payloads. Cloud saves go through <see cref="ICloudSaveSync"/> with the game's own <see cref="ICloudSaveProvider"/>.
         /// </summary>
         File = 1,
     }
