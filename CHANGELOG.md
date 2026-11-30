@@ -2,6 +2,9 @@
 
 ## [5.0.0] - 2026-11-30
 
+Breaking release: the namespace becomes `GDF.LocalDataStorage`, and the cloud sync state of 4.0.0 is not read: a device
+holding both a local and a cloud copy asks the conflict resolver once.
+
 ### Changed (breaking)
 
 - Namespaces carry the `GDF.` prefix: `LocalDataStorage` → `GDF.LocalDataStorage` (with `.Internal`, `.R3` and
