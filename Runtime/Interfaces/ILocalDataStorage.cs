@@ -9,7 +9,8 @@ namespace GDF.LocalDataStorage
     /// Provides typed local persistence for serializable save payloads with optional slots,
     /// crash-safe file storage, schema migrations and change notifications. Save payload types
     /// derive from <see cref="LocalData"/> and may carry <see cref="StorageAttribute"/> and
-    /// <see cref="DataVersionAttribute"/>.
+    /// <see cref="DataVersionAttribute"/>. Payloads are Newtonsoft JSON of the fields Unity would serialize:
+    /// public and <c>[SerializeField]</c> fields, and properties marked <c>[JsonProperty]</c>.
     /// </summary>
     public interface ILocalDataStorage
     {
@@ -42,7 +43,11 @@ namespace GDF.LocalDataStorage
         /// <typeparam name="TData">Serializable payload type used as the storage key.</typeparam>
         /// <param name="data">Loaded payload instance when the operation succeeds; otherwise <see langword="null"/>.</param>
         /// <returns><see langword="true"/> when a valid stored payload exists; otherwise <see langword="false"/>.</returns>
-        /// <remarks>Every call returns a new instance: editing it changes nothing until it is saved.</remarks>
+        /// <remarks>
+        /// Every call returns a new instance: editing it changes nothing until it is saved. A stored payload whose JSON
+        /// does not fit the class is not loaded: it becomes <see cref="ELocalDataStatus.Blocked"/>, so default data never
+        /// overwrites it.
+        /// </remarks>
         bool TryLoad<TData>(out TData data) where TData : LocalData;
 
         /// <summary>

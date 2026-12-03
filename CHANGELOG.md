@@ -1,5 +1,34 @@
 # Changelog
 
+## [6.0.0] - 2026-12-03
+
+Breaking release: saves are written by Newtonsoft with Unity's field rules, subclasses are saved through labels, a
+save that does not fit its class is blocked instead of overwritten, and cloud sync is removed.
+
+### Added
+
+- Dictionaries (string, number and enum keys) and `[JsonExtensionData]`: fields written by a newer build are kept and
+  written back.
+- `SubtypeJsonConverter<TBase>`: fields and lists of a base class keep each value's subclass under a label of the
+  game's choosing (`{"kind":"coin", …}`); renaming a class keeps old saves readable.
+- `LocalDataStorageConfig.WithConverters` / `LocalDataStorageVContainerInstaller.WithConverters` for that converter and
+  the game's own.
+
+### Changed (breaking)
+
+- Saves are Newtonsoft JSON instead of `JsonUtility`. Members follow Unity's rules: public and `[SerializeField]`
+  fields, without `[NonSerialized]` or readonly ones; properties only with `[JsonProperty]`. `Vector2Int`, `Rect`,
+  `Bounds` and `LayerMask` are written through their private fields. Saves of 5.x with these members read as before.
+- A list or object created by a field initializer is replaced by the stored one, not appended to.
+- A stored payload whose JSON does not fit its class is not loaded: it becomes `Blocked`, and `Save` over it throws
+  `LocalDataWriteBlockedException` until it is deleted. Before, the load failed silently and the next save overwrote it.
+
+### Removed
+
+- Cloud sync: `ICloudSaveSync`, `ICloudSaveProvider`, `ICloudConflictResolver`, `CloudConflict`, `CloudSaveSummary`,
+  `CloudSaveSyncConfig`, `ECloudSyncResult`, `ECloudConflictReason`, `ECloudConflictChoice`, `[CloudSync]` and
+  `WithCloudSaveConfig`. A game that needs a cloud builds it over `ILocalDataStorage`.
+
 ## [5.0.1] - 2026-11-30
 
 Patch release: the 5.0.0 changelog section opens with its summary. No code changes.

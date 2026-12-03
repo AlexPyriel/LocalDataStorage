@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using UnityEngine.TestTools;
 
 namespace GDF.LocalDataStorage.Tests.EditMode
@@ -22,7 +23,7 @@ namespace GDF.LocalDataStorage.Tests.EditMode
 
         public string PrefsPrefix { get; }
 
-        public ILocalDataStorage Create(BackendType backend = BackendType.File, bool encrypted = true)
+        public ILocalDataStorage Create(BackendType backend = BackendType.File, bool encrypted = true, params JsonConverter[] converters)
         {
             // Broken payloads are logged as errors by design. Set here, not in SetUp: every test body has its own log scope.
             LogAssert.ignoreFailingMessages = true;
@@ -34,6 +35,9 @@ namespace GDF.LocalDataStorage.Tests.EditMode
             config = backend == BackendType.File ? config.WithFileBackend() : config.WithPlayerPrefsBackend();
             if (!encrypted)
                 config = config.WithoutEncryption();
+
+            if (converters.Length > 0)
+                config = config.WithConverters(converters);
 
             return new Internal.LocalDataStorage(config);
         }

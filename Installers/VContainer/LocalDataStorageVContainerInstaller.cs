@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using VContainer;
 using VContainer.Unity;
 
@@ -10,7 +11,6 @@ namespace GDF.LocalDataStorage.Installers.VContainer
     public sealed class LocalDataStorageVContainerInstaller : IInstaller
     {
         private LocalDataStorageConfig _config = LocalDataStorageConfig.Default();
-        private CloudSaveSyncConfig _cloudConfig = CloudSaveSyncConfig.Default();
 
         /// <summary>Switches the default backend to <see cref="BackendType.File"/>.</summary>
         /// <param name="subPath">Optional subfolder under <c>Application.persistentDataPath</c>; defaults to <c>saves</c>.</param>
@@ -56,35 +56,21 @@ namespace GDF.LocalDataStorage.Installers.VContainer
             return this;
         }
 
-        /// <summary>Sets the cloud upload delay and request timeout.</summary>
-        /// <param name="config">Timing; <see langword="null"/> restores <see cref="CloudSaveSyncConfig.Default"/>.</param>
-        public LocalDataStorageVContainerInstaller WithCloudSaveConfig(CloudSaveSyncConfig config)
+        /// <summary>Adds Newtonsoft converters for the saves, such as <see cref="SubtypeJsonConverter{TBase}"/>.</summary>
+        /// <param name="converters">Converters to add after the ones already added.</param>
+        public LocalDataStorageVContainerInstaller WithConverters(params JsonConverter[] converters)
         {
-            _cloudConfig = config ?? CloudSaveSyncConfig.Default();
+            _config = _config.WithConverters(converters);
             return this;
         }
 
         /// <inheritdoc />
-        /// <remarks>
-        /// Also registers <see cref="ICloudSaveSync"/>. It syncs when the container holds an <see cref="ICloudSaveProvider"/>
-        /// (and optionally an <see cref="ICloudConflictResolver"/>) registered by the game; otherwise it does nothing.
-        /// </remarks>
         public void Install(IContainerBuilder builder)
         {
             builder.RegisterInstance(_config);
             builder
                 .Register<Internal.LocalDataStorage>(Lifetime.Singleton)
                 .As<ILocalDataStorage>();
-
-            CloudSaveSyncConfig cloudConfig = _cloudConfig;
-            builder.Register<ICloudSaveSync>(
-                resolver =>
-                {
-                    resolver.TryResolve(out ICloudSaveProvider provider);
-                    resolver.TryResolve(out ICloudConflictResolver conflictResolver);
-                    return new Internal.CloudSaveSync(resolver.Resolve<ILocalDataStorage>(), provider, conflictResolver, cloudConfig);
-                },
-                Lifetime.Singleton);
         }
     }
 }

@@ -15,7 +15,9 @@ namespace GDF.LocalDataStorage.Internal
     /// <summary>
     /// Default <see cref="ILocalDataStorage"/>. Every operation runs under one lock and in call order: async file
     /// work is chained on the thread pool and a synchronous call first waits for that chain, so a later call can
-    /// never lose to an earlier one. Every write first validates what it is about to replace.
+    /// never lose to an earlier one. Every write first validates what it is about to replace. Saves are Newtonsoft JSON
+    /// with Unity's field rules (<see cref="UnityFieldsContractResolver"/>); a stored payload whose JSON does not fit
+    /// its class is blocked, never overwritten by default data.
     /// </summary>
     public sealed class LocalDataStorage : ILocalDataStorage
     {
@@ -24,7 +26,9 @@ namespace GDF.LocalDataStorage.Internal
         private readonly IStorageBackend _fileBackend;
         private readonly EncryptionService _encryption;
         private readonly MigrationRegistry _migrations;
+        private readonly JsonSerializerSettings _jsonSettings;
         private readonly Dictionary<string, string> _cache = new();
+        private readonly Dictionary<string, string> _unreadable = new();
         private readonly object _gate = new();
         private readonly object _queueLock = new();
 
@@ -57,6 +61,7 @@ namespace GDF.LocalDataStorage.Internal
             _fileBackend = fileBackend;
             _encryption = new EncryptionService(config.PassPhrase);
             _migrations = new MigrationRegistry();
+            _jsonSettings = CreateJsonSettings(config);
         }
 
         /// <inheritdoc />
@@ -73,7 +78,7 @@ namespace GDF.LocalDataStorage.Internal
 
             Type type = data.GetType();
             StorageKey key = StorageKey.For(type, slot);
-            string json = JsonUtility.ToJson(data);
+            string json = Serialize(data);
 
             WaitForPending();
             WritePayload(type, key, json);
@@ -90,7 +95,7 @@ namespace GDF.LocalDataStorage.Internal
             StorageKey key = StorageKey.For(type, slot);
 
             WaitForPending();
-            data = Deserialize<TData>(key, ReadPayload(type, key));
+            data = Deserialize<TData>(type, key, ReadPayload(type, key));
             return data != null;
         }
 
@@ -101,12 +106,23 @@ namespace GDF.LocalDataStorage.Internal
             StorageKey key = StorageKey.For(type, slot);
 
             WaitForPending();
+            string json;
             lock (_gate)
             {
-                return _cache.ContainsKey(key.Name)
-                    ? ELocalDataStatus.Available
-                    : Inspect(type, key, PickBackend(type)).Status;
+                if (_unreadable.ContainsKey(key.Name))
+                    return ELocalDataStatus.Blocked;
+
+                if (_cache.ContainsKey(key.Name))
+                    return ELocalDataStatus.Available;
+
+                StoredPayload stored = Inspect(type, key, PickBackend(type));
+                if (stored.Status != ELocalDataStatus.Available)
+                    return stored.Status;
+
+                json = stored.Json;
             }
+
+            return TryReadObject(type, key, json, out _) ? ELocalDataStatus.Available : ELocalDataStatus.Blocked;
         }
 
         /// <inheritdoc />
@@ -170,6 +186,7 @@ namespace GDF.LocalDataStorage.Internal
                 _playerPrefsBackend.DeleteAll();
                 _fileBackend.DeleteAll();
                 _cache.Clear();
+                _unreadable.Clear();
             }
 
             AllDeleted?.Invoke();
@@ -194,7 +211,7 @@ namespace GDF.LocalDataStorage.Internal
             StorageKey key = StorageKey.For(type, slot);
 
             // Taken before any await: the caller may edit the instance as soon as this method returns.
-            string json = JsonUtility.ToJson(data);
+            string json = Serialize(data);
 
             await RunOrderedAsync(type, () =>
             {
@@ -216,7 +233,7 @@ namespace GDF.LocalDataStorage.Internal
             StorageKey key = StorageKey.For(type, slot);
 
             string json = await RunOrderedAsync(type, () => ReadPayload(type, key), cancellationToken);
-            TData loaded = Deserialize<TData>(key, json);
+            TData loaded = Deserialize<TData>(type, key, json);
             return (loaded != null, loaded);
         }
 
@@ -305,147 +322,15 @@ namespace GDF.LocalDataStorage.Internal
                 Task.WaitAny(pending);
         }
 
-        // ---------- cloud sync support ----------
-
-        /// <summary>
-        /// Reads the sealed entries of the given types exactly as stored. An unreadable current entry falls back to its
-        /// backup; an entry with neither is left out.
-        /// </summary>
-        internal List<CloudRecord> ReadCloudRecords(IReadOnlyCollection<Type> types, Func<string, Type> resolveType)
-        {
-            List<CloudRecord> records = new();
-
-            WaitForPending();
-            lock (_gate)
-            {
-                foreach (Type type in types)
-                {
-                    IStorageBackend backend = PickBackend(type);
-                    string prefix = StorageKey.PrefixOf(type);
-                    foreach (string name in new List<string>(backend.EnumerateKeys()))
-                    {
-                        if (!name.StartsWith(prefix, StringComparison.Ordinal))
-                            continue;
-
-                        try
-                        {
-                            if (TryOpenCloudRecord(type, name, backend.Read(name), resolveType, out CloudRecord record)
-                                || TryOpenCloudRecord(type, name, backend.ReadBackup(name), resolveType, out record))
-                            {
-                                records.Add(record);
-                            }
-                        }
-                        catch (Exception exception)
-                        {
-                            Debug.LogWarning($"[LocalDataStorage] Left '{name}' out of the cloud save: {exception.Message}");
-                        }
-                    }
-                }
-            }
-
-            return records;
-        }
-
-        /// <summary>
-        /// Makes the stored entries of the given types match the incoming ones: changed entries are written (the replaced
-        /// copy becomes the backup), entries missing from <paramref name="incoming"/> are deleted. Raises no storage events.
-        /// </summary>
-        /// <returns>The types whose stored data changed.</returns>
-        internal IReadOnlyCollection<Type> ReplaceCloudRecords(IReadOnlyCollection<Type> types, IReadOnlyList<CloudRecord> incoming)
-        {
-            HashSet<Type> changed = new();
-
-            WaitForPending();
-            lock (_gate)
-            {
-                foreach (Type type in types)
-                {
-                    IStorageBackend backend = PickBackend(type);
-                    string prefix = StorageKey.PrefixOf(type);
-                    HashSet<string> stale = new(StringComparer.Ordinal);
-                    foreach (string name in backend.EnumerateKeys())
-                    {
-                        if (name.StartsWith(prefix, StringComparison.Ordinal))
-                            stale.Add(name);
-                    }
-
-                    foreach (CloudRecord record in incoming)
-                    {
-                        if (record.Type != type)
-                            continue;
-
-                        StorageKey key = StorageKey.For(type, record.Slot);
-                        stale.Remove(key.Name);
-
-                        byte[] current = backend.Read(key.Name);
-                        if (current != null && current.AsSpan().SequenceEqual(record.Bytes))
-                            continue;
-
-                        StoredPayload stored = Inspect(type, key, backend);
-                        if (stored.Status == ELocalDataStatus.Blocked)
-                        {
-                            Debug.LogWarning($"[LocalDataStorage] Kept local {type.Name} (slot '{key.Slot}') over the cloud copy: {stored.Problem}");
-                            continue;
-                        }
-
-                        if (stored.PrimaryDamaged)
-                            backend.SetAside(key.Name);
-
-                        backend.Write(key.Name, record.Bytes);
-                        _cache.Remove(key.Name);
-                        changed.Add(type);
-                    }
-
-                    foreach (string name in stale)
-                    {
-                        backend.Delete(name);
-                        _cache.Remove(name);
-                        changed.Add(type);
-                    }
-                }
-            }
-
-            return changed;
-        }
-
-        /// <summary>Reads the local data of a type and slot as JSON, or <see langword="null"/> when it is missing or unusable.</summary>
-        internal string ReadJson(Type type, string slot)
-        {
-            WaitForPending();
-            return ReadPayload(type, StorageKey.For(type, slot));
-        }
-
-        /// <summary>Decodes a sealed entry that is not stored locally (a cloud copy) into JSON, migrating it when older.</summary>
-        internal string DecodeSealed(Type type, byte[] record)
-        {
-            if (!TryOpenOwn(StorageKey.For(type, ReadSlot(record)), record, out PayloadEnvelope envelope))
-                return null;
-
-            lock (_gate)
-            {
-                StoredPayload stored = Decode(type, envelope, primaryDamaged: false, fromBackup: false);
-                return stored.Status == ELocalDataStatus.Available ? stored.Json : null;
-            }
-        }
-
-        private static string ReadSlot(byte[] record) =>
-            PayloadEnvelope.TryOpen(record, out PayloadEnvelope envelope) ? envelope.Slot : string.Empty;
-
-        private static bool TryOpenCloudRecord(Type type, string name, byte[] bytes, Func<string, Type> resolveType, out CloudRecord record)
-        {
-            if (!CloudRecord.TryOpen(bytes, resolveType, out record) || record.Type != type)
-                return false;
-
-            // The envelope must belong to the entry it was read from, as for a local load.
-            return StorageKey.For(type, record.Slot).Name == name;
-        }
-
         // ---------- payload work ----------
 
         private void WritePayload(Type type, StorageKey key, string json)
         {
             lock (_gate)
             {
+                if (_unreadable.TryGetValue(key.Name, out string unreadable))
+                    throw new LocalDataWriteBlockedException(type, key.Slot, unreadable);
+
                 IStorageBackend backend = PickBackend(type);
                 StoredPayload stored = Inspect(type, key, backend);
 
@@ -466,6 +351,9 @@ namespace GDF.LocalDataStorage.Internal
         {
             lock (_gate)
             {
+                if (_unreadable.ContainsKey(key.Name))
+                    return null;
+
                 if (_cache.TryGetValue(key.Name, out string cached))
                     return cached;
 
@@ -494,6 +382,7 @@ namespace GDF.LocalDataStorage.Internal
             {
                 PickBackend(type).Delete(key.Name);
                 _cache.Remove(key.Name);
+                _unreadable.Remove(key.Name);
             }
         }
 
@@ -589,20 +478,59 @@ namespace GDF.LocalDataStorage.Internal
             return PayloadEnvelope.Seal(key, MigrationRegistry.GetCurrentVersion(type), _config.EncryptionEnabled, iv, body);
         }
 
-        private static TData Deserialize<TData>(StorageKey key, string json) where TData : LocalData
+        private string Serialize(LocalData data) => JsonConvert.SerializeObject(data, _jsonSettings);
+
+        private TData Deserialize<TData>(Type type, StorageKey key, string json) where TData : LocalData
         {
             if (json == null)
                 return null;
 
+            return TryReadObject(type, key, json, out object data) ? (TData)data : null;
+        }
+
+        /// <summary>
+        /// Builds the typed payload. JSON that does not fit the class marks the entry unreadable for this session: it is
+        /// reported as <see cref="ELocalDataStatus.Blocked"/> and every save over it is refused until it is deleted.
+        /// </summary>
+        private bool TryReadObject(Type type, StorageKey key, string json, out object data)
+        {
             try
             {
-                return (TData)JsonUtility.FromJson(json, typeof(TData));
+                data = JsonConvert.DeserializeObject(json, type, _jsonSettings)
+                    ?? throw new JsonSerializationException("the stored JSON is null.");
+                return true;
             }
             catch (Exception exception)
             {
-                Debug.LogError($"[LocalDataStorage] Failed to deserialize '{key.Name}': {exception}");
-                return null;
+                string problem = $"its JSON does not fit {type.Name} ({exception.Message})";
+                Debug.LogError($"[LocalDataStorage] Cannot load {type.Name} (slot '{key.Slot}'): {problem}");
+                lock (_gate)
+                {
+                    _unreadable[key.Name] = problem;
+                    _cache.Remove(key.Name);
+                }
+
+                data = null;
+                return false;
             }
+        }
+
+        private static JsonSerializerSettings CreateJsonSettings(LocalDataStorageConfig config)
+        {
+            JsonSerializerSettings settings = new()
+            {
+                ContractResolver = UnityFieldsContractResolver.Instance,
+                // Lists and objects created by field initializers are replaced, as Unity does, not appended to.
+                ObjectCreationHandling = ObjectCreationHandling.Replace,
+                // Date-like strings stay strings, in fields and in fields kept for a newer build.
+                DateParseHandling = DateParseHandling.None,
+                Formatting = Formatting.None,
+            };
+
+            foreach (JsonConverter converter in config.Converters)
+                settings.Converters.Add(converter);
+
+            return settings;
         }
 
         private IStorageBackend PickBackend(Type type)

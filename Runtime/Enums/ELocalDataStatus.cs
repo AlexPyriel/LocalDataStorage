@@ -13,8 +13,8 @@ namespace GDF.LocalDataStorage
         Damaged = 2,
 
         /// <summary>
-        /// An intact payload that this build cannot use: written by a newer build, missing a migration step,
-        /// or unreadable right now. Saving throws until the payload is deleted explicitly.
+        /// An intact payload that this build cannot use: written by a newer build, missing a migration step, with JSON
+        /// that does not fit its class, or unreadable right now. Saving throws until the payload is deleted explicitly.
         /// </summary>
         Blocked = 3,
     }

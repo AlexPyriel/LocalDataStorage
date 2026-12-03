@@ -12,8 +12,15 @@ Assembly name: `GDF.LocalDataStorage`
 - Typed save/load through `ILocalDataStorage.Save<T>(T)` / `TryLoad<T>(out T)` / `Delete<T>()` / `DeleteAll()`.
 - **Damage recovery.** Every save is signed. A damaged file is detected, its backup is loaded instead, and the
   damaged copy is set aside. A save never turns a damaged file into the backup.
-- **Saves this build cannot use are kept.** A save from a newer build, one missing a migration step, or one
-  encrypted with another pass phrase is never overwritten: `Save` throws `LocalDataWriteBlockedException`.
+- **Newtonsoft with Unity's field rules.** A save holds what Unity would serialize: public and `[SerializeField]`
+  fields, without `[NonSerialized]` or readonly ones, and properties only with `[JsonProperty]`. On top of that:
+  dictionaries with string, number or enum keys, and `[JsonExtensionData]`, which keeps the fields a newer build wrote.
+  `Vector3`, `Color`, `Vector2Int`, `Rect`, `Bounds` and `LayerMask` work.
+- **Subclasses.** `SubtypeJsonConverter<TBase>` saves fields and lists of a base class with each value's subclass under
+  a label of the game's choosing, so renaming a class keeps old saves readable.
+- **Saves this build cannot use are kept.** A save from a newer build, one missing a migration step, one encrypted with
+  another pass phrase, or one whose JSON does not fit its class is never overwritten: `Save` throws
+  `LocalDataWriteBlockedException`.
 - **Status.** `GetStatus<T>()` tells `Missing`, `Available`, `Damaged` and `Blocked` apart without loading.
 - **Pluggable backends.** `FileStorageBackend` (one `.sav` per key under `Application.persistentDataPath/saves/`,
   flushed atomic write, `.bak` copy, WebGL IndexedDB flush) and `PlayerPrefsStorageBackend` (no backup copy).
@@ -26,10 +33,6 @@ Assembly name: `GDF.LocalDataStorage`
   `ILocalDataMigration`. Steps run as a chain against a Newtonsoft `JObject`; date-like strings stay untouched.
 - **Copies, not shared instances.** `TryLoad` returns a new instance every time; editing it changes nothing until saved.
 - **Change events.** `DataSaved<Type>`, `DataDeleted<Type>`, `AllDeleted`.
-- **Cloud saves (opt-in).** Data marked `[CloudSync]` travels to one cloud as a single signed bundle through an
-  `ICloudSaveProvider` the game writes over the platform SDK (Google Play Saved Games, iCloud, Steam Remote Storage,
-  UGS Cloud Save). Saves stay local first: the game plays offline and uploads later. The newer copy wins; a conflict
-  or an account change can go to the game's `ICloudConflictResolver`, for example to ask the player.
 - **Async API.** `SaveAsync` / `TryLoadAsync` / `DeleteAsync` / `DeleteAllAsync`. Calls apply in call order and
   capture the payload when called. File work runs on the thread pool, PlayerPrefs on the main thread, events fire
   on the main thread.
@@ -37,15 +40,15 @@ Assembly name: `GDF.LocalDataStorage`
 - **AES-256 encryption** of the body with a fresh IV per save. `.WithoutEncryption()` writes plain JSON;
   saves written either way stay readable.
 - Migration steps and the storage constructors are annotated for managed code stripping, checked on an Android
-  IL2CPP build with High stripping (migration, and `.bak` after a restart). Cloud sync has not run on a device
-  build yet.
+  IL2CPP build with High stripping (migration, and `.bak` after a restart).
 
 ## What it does not do
 
 - **It does not stop cheating.** The pass phrase and the signature key ship inside every build, so a player can
   edit their own save. Keep anything that must be trusted (purchases, leaderboards) on a server.
-- **It does not talk to a cloud by itself.** The game writes a small `ICloudSaveProvider` over its platform SDK;
-  the package decides what to send, when, and which copy wins (see [8. Cloud saves](#8-cloud-saves)).
+- **It does not sync to a cloud.** A game that needs one builds it over `ILocalDataStorage`.
+- **It does not save `UnityEngine.Object` references, `AnimationCurve` or `Gradient`.** Store an ID or the values
+  instead.
 - **It does not read saves of versions before 4.0.0.** See the changelog.
 
 ## Requirements
@@ -63,7 +66,7 @@ numbers from a package's own `dependencies`, so it cannot fetch git-hosted ones 
 already has:
 
 ```json
-"com.gdf.local-data-storage": "https://github.com/AlexPyriel/LocalDataStorage.git#v5.0.1",
+"com.gdf.local-data-storage": "https://github.com/AlexPyriel/LocalDataStorage.git#v6.0.0",
 "com.cysharp.unitask": "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.11"
 ```
 
@@ -72,7 +75,7 @@ For development tracking (not recommended for production), use `#main` instead o
 You can also install it from Unity Package Manager:
 
 - `Window -> Package Manager -> + -> Add package from git URL...`
-- `https://github.com/AlexPyriel/LocalDataStorage.git#v5.0.1`
+- `https://github.com/AlexPyriel/LocalDataStorage.git#v6.0.0`
 
 ## Usage
 
@@ -109,7 +112,23 @@ public sealed class SettingsData : LocalData
 {
     public float Volume;
 }
+
+// Dictionaries, private fields and fields a newer build wrote.
+[Serializable]
+public sealed class InventoryData : LocalData
+{
+    public Dictionary<string, int> Counts = new();
+
+    [SerializeField]
+    private int _capacity = 20;
+
+    [JsonExtensionData]
+    private IDictionary<string, JToken> _newerFields = new Dictionary<string, JToken>();
+}
 ```
+
+Under IL2CPP, a class that only loading creates (a nested record, a subclass) loses its constructor to managed code
+stripping: mark it `[Preserve]` or list it in `link.xml`.
 
 ### 3. Save / load
 
@@ -133,7 +152,7 @@ switch (_storage.GetStatus<PlayerData>())
     case ELocalDataStatus.Missing:   StartNewGame(); break;
     case ELocalDataStatus.Available: Continue();     break;
     case ELocalDataStatus.Damaged:   StartNewGame(); break;   // saving sets the damaged copy aside
-    case ELocalDataStatus.Blocked:   AskToUpdate();  break;   // a newer build wrote it: do not overwrite
+    case ELocalDataStatus.Blocked:   AskToUpdate();  break;   // a newer build wrote it, or its JSON does not fit the class
 }
 
 try
@@ -185,76 +204,30 @@ await _storage.SaveAsync(new PlayerData { Coins = 999 });
 (bool found, PlayerData data) = await _storage.TryLoadAsync<PlayerData>();
 ```
 
-### 8. Cloud saves
-
-Mark the data that belongs to the player's progress. Device settings (volume, graphics) stay unmarked and stay on
-the device. Types owned by other packages (a wallet, tutorial progress) are listed in the config instead.
+### 8. Subclasses
 
 ```csharp
-[Serializable, CloudSync]
-public sealed class PlayerProgress : LocalData { public int Level; }
-```
+[Serializable] public abstract class Reward { }
+[Serializable, Preserve] public sealed class CoinReward : Reward { public int Amount; }
+[Serializable, Preserve] public sealed class ItemReward : Reward { public string Item; }
 
-Write the adapter: three calls over the platform SDK. The bundle is opaque; store it byte for byte.
-
-```csharp
-public sealed class MyCloudProvider : ICloudSaveProvider
-{
-    public UniTask<string> GetAccountIdAsync(CancellationToken ct) { /* sign in, return the player id or null */ }
-    public UniTask<byte[]> DownloadAsync(CancellationToken ct)     { /* read the save, null when there is none */ }
-    public UniTask UploadAsync(byte[] bundle, CloudSaveSummary summary, CancellationToken ct) { /* write the save */ }
-}
-```
-
-| Cloud | Where the three calls go |
-|---|---|
-| Google Play Saved Games | `OpenWithAutomaticConflictResolution`, then read the snapshot or `CommitUpdate` |
-| iCloud (GameKit) | `fetchSavedGames` + `loadData`, `saveGameData`; needs iCloud Drive on the device |
-| Steam | `ISteamRemoteStorage` file read and write. Do not also list the save folder in Steam Auto-Cloud |
-| UGS Cloud Save | player data or player files of the Cloud Save SDK, after Authentication sign-in |
-
-These are pointers, not tested adapters: they need the platform's own accounts and setup. A call that fails or runs
-past `RequestTimeout` (10 s) counts as an unreachable cloud.
-
-Register the adapter in the same container as the installer; the installer picks it up. An optional
-`ICloudConflictResolver` goes next to it.
-
-```csharp
 new LocalDataStorageVContainerInstaller()
     .WithFileBackend()
-    .WithCloudSaveConfig(CloudSaveSyncConfig.Default().WithSyncedType<CurrencyWalletData>())
+    .WithConverters(new SubtypeJsonConverter<Reward>("kind").Add<CoinReward>("coin").Add<ItemReward>("item"))
     .Install(builder);
-builder.Register<MyCloudProvider>(Lifetime.Singleton).As<ICloudSaveProvider>();
 ```
 
-Sync at startup, after the platform sign-in and before services load their data. Uploads then follow local saves on
-their own: merged after `UploadDelay` (10 s), sent when the app loses focus, retried after a failure.
-
-```csharp
-ECloudSyncResult result = await _cloudSaves.SyncAsync();
-// Unavailable: no network or not signed in, play on the local save. NeedsGameUpdate: a newer build wrote the cloud copy.
-```
-
-A cloud copy that arrives later replaces the local data, keeps the old file as `.bak` and raises `DataApplied` with
-the changed types; reload those services or the scene. `Delete` and `DeleteAll` of synced data reach the cloud too.
-
-| Situation | What happens by default |
-|---|---|
-| Only one side changed | that side wins, no question |
-| Both changed (offline play on two devices) | the newer copy by the device clocks; a resolver can decide instead |
-| Another account signed in | an empty cloud receives the local data; another player's cloud copy replaces it (local kept as `.bak`) |
-| Cloud written by a newer build | `NeedsGameUpdate`: nothing applied, nothing overwritten |
-| Cloud copy damaged | treated as empty and replaced by the local data |
-
-Save times come from the device clocks, so a device with a wrong clock can win or lose a conflict it should not.
+A `List<Reward>` is stored as `[{"kind":"coin","Amount":5},{"kind":"item","Item":"rope"}]`. Never change a label once
+a build with it has shipped. Saving an unregistered subclass throws and keeps the stored copy; a stored label this
+build does not know makes the save `Blocked`.
 
 ## Assembly Definition Notes
 
 `GDF.LocalDataStorage` is the runtime assembly. The R3 bridge lives in `GDF.LocalDataStorage.R3` and compiles only
 when `com.cysharp.r3` is installed. The VContainer installer lives in `GDF.LocalDataStorage.Installers.VContainer`
-and compiles only when `jp.hadashikick.vcontainer` is installed. The service implementations
-(`GDF.LocalDataStorage.Internal.LocalDataStorage`, `GDF.LocalDataStorage.Internal.CloudSaveSync`) are `public sealed`;
-backends, encryption, the migration registry and the cloud bundle format stay internal.
+and compiles only when `jp.hadashikick.vcontainer` is installed. The service implementation
+`GDF.LocalDataStorage.Internal.LocalDataStorage` is `public sealed`; backends, encryption, the migration registry and
+the field rules stay internal.
 
 ## Using with Zenject / Reflex
 
@@ -264,31 +237,23 @@ Zenject (`MonoInstaller` or `Installer`):
 
 ```csharp
 Container.BindInstance(LocalDataStorageConfig.Default().WithFileBackend());
-Container.Bind<ILocalDataStorage>().To<LocalDataStorage.Internal.LocalDataStorage>().AsSingle();
+Container.Bind<ILocalDataStorage>().To<GDF.LocalDataStorage.Internal.LocalDataStorage>().AsSingle();
 ```
 
 Reflex (`IInstaller`):
 
 ```csharp
 builder.AddSingleton(LocalDataStorageConfig.Default().WithFileBackend(), typeof(LocalDataStorageConfig));
-builder.AddSingleton(typeof(LocalDataStorage.Internal.LocalDataStorage), typeof(ILocalDataStorage));
+builder.AddSingleton(typeof(GDF.LocalDataStorage.Internal.LocalDataStorage), typeof(ILocalDataStorage));
 ```
 
-Cloud saves pass the adapter to the constructor explicitly, so nothing depends on how a container treats optional
-constructor parameters. Zenject:
+## Upgrading from 5.x
 
-```csharp
-Container.Bind<ICloudSaveSync>().FromMethod(context => new LocalDataStorage.Internal.CloudSaveSync(
-    context.Container.Resolve<ILocalDataStorage>(), new MyCloudProvider())).AsSingle().NonLazy();
-```
-
-Reflex, with the storage built as an instance:
-
-```csharp
-LocalDataStorage.Internal.LocalDataStorage storage = new(LocalDataStorageConfig.Default().WithFileBackend());
-builder.AddSingleton(storage, typeof(ILocalDataStorage));
-builder.AddSingleton(new LocalDataStorage.Internal.CloudSaveSync(storage, new MyCloudProvider()), typeof(ICloudSaveSync));
-```
+- Cloud sync is gone: remove `[CloudSync]`, `WithCloudSaveConfig` and the `ICloudSaveProvider` /
+  `ICloudConflictResolver` registrations.
+- Private fields of a save need `[SerializeField]`, as they did for `JsonUtility`; computed properties are not saved.
+- A class that only loading creates gets `[Preserve]` or a `link.xml` entry for IL2CPP builds.
+- A save that does not fit its class is `Blocked` now, not silently replaced: handle it as in section 4.
 
 ## Crash safety
 

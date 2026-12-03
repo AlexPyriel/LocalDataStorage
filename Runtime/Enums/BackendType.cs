@@ -15,7 +15,7 @@ namespace GDF.LocalDataStorage
         /// <summary>
         /// Blobs stored as individual files under <c>Application.persistentDataPath/&lt;subPath&gt;/</c>, one per
         /// <c>(type, slot)</c> pair, with a flushed atomic write and a <c>.bak</c> copy. Preferred for progress and
-        /// larger payloads. Cloud saves go through <see cref="ICloudSaveSync"/> with the game's own <see cref="ICloudSaveProvider"/>.
+        /// larger payloads.
         /// </summary>
         File = 1,
     }
